@@ -967,9 +967,15 @@ class RingController extends ChangeNotifier {
     final ecgUpdate = _EcgEventUpdate.fromMap(map);
     var shouldStopEcgAfterEvent = false;
     var shouldReadEcgAfterEvent = false;
+    // Item 144 (2): a zero or implausible value never ends a measurement. With
+    // a known type, only a plausible reading of that type does (or the ring's
+    // own completed/failed state below, or the timeout).
+    final measuringType = _activeMeasureType;
     final hasMeasurementValue = _activeMeasurementLabel != null &&
         !ecgIsActive &&
-        containsLiveMeasurementValue(map);
+        (measuringType != null
+            ? capturedReadingFrom(map, measuringType) != null
+            : containsLiveMeasurementValue(map));
     final shouldFinishMeasurement = !ecgIsActive &&
         ((measureState != null && measureState != 3) || hasMeasurementValue);
     final measurementMessage = ecgIsActive
