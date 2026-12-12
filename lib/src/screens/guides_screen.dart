@@ -131,8 +131,6 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
 
     try {
       if (manager.streamingEnabled) {
-        var spokenUpTo = 0;
-        final sentenceEnd = RegExp(r'[.!?]\s+');
         await for (final partial
             in runtime.streamResponse(
           guide: kind,
@@ -142,26 +140,20 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
         )) {
           if (!mounted) return;
           history.updateReply(replyIndex, partial);
-          if (aloud()) {
-            final unspoken = partial.substring(spokenUpTo);
-            final matches = sentenceEnd.allMatches(unspoken);
-            if (matches.isNotEmpty) {
-              final speakable = stripGuideMarkdown(
-                unspoken.substring(0, matches.last.end).trim(),
-              );
-              if (speakable.isNotEmpty) {
-                spokenUpTo += matches.last.end;
-                voice.queueSpeak(speakable);
-              }
-            }
-          }
           _scrollToEnd();
         }
+        // Item 134: speak only once the whole reply is written. Generating
+        // a sentence's audio blocks for a second or two, which ended the
+        // stream early when it ran while the reply was still coming in.
         if (aloud()) {
-          final remaining = stripGuideMarkdown(
-            history.messages[replyIndex].text.substring(spokenUpTo).trim(),
-          );
-          if (remaining.isNotEmpty) voice.queueSpeak(remaining);
+          final reply = history.messages[replyIndex].text.trim();
+          if (reply.isNotEmpty && !RegExp(r'[.!?…)"”]$').hasMatch(reply)) {
+            debugPrint('[Nova] reply ended mid-sentence with the voice on: '
+                '…${reply.substring(reply.length > 40 ? reply.length - 40 : 0)}');
+          }
+          for (final sentence in splitSpokenSentences(reply)) {
+            voice.queueSpeak(stripGuideMarkdown(sentence));
+          }
         }
       } else {
         final reply = await runtime.generateResponse(

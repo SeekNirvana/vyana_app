@@ -1061,6 +1061,14 @@ Future<void> confirmExitVyanaApp(
   }
 }
 
+/// A finished reply cut into sentences for Nova's voice, which generates a
+/// whole chunk before any of it plays (item 134).
+List<String> splitSpokenSentences(String text) => text
+    .split(RegExp(r'(?<=[.!?])\s+'))
+    .map((s) => s.trim())
+    .where((s) => s.isNotEmpty)
+    .toList();
+
 /// Strips lightweight markdown markers before TTS reads guide replies aloud.
 String stripGuideMarkdown(String text) {
   var result = text;
