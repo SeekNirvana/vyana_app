@@ -77,6 +77,11 @@ class GuideRuntimeService {
   GuideKind? get activeGuide => _activeGuide;
   bool get hasLoadedModel => _activeChat != null;
   bool get isGenerating => _isGenerating;
+
+  /// Item 140: whether the last reply had to make room by dropping the
+  /// start of a long conversation (not a fresh session for new DATA).
+  bool _madeRoomForLastReply = false;
+  bool get madeRoomForLastReply => _madeRoomForLastReply;
   String? get lastError => _lastError;
 
   /// Initialize the runtime for a specific guide.
@@ -259,6 +264,7 @@ class GuideRuntimeService {
       throw StateError('Generation already in progress');
     }
     _isGenerating = true;
+    _madeRoomForLastReply = false;
 
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       await Future.delayed(const Duration(milliseconds: 100));
@@ -318,6 +324,7 @@ class GuideRuntimeService {
           '$_windowTokens); fresh session with the last $keep turn(s).',
         );
         await _rebuildSession(_turns.sublist(_turns.length - keep));
+        _madeRoomForLastReply = !newDataMidConversation;
         if (_activeChat == null) {
           throw StateError('Failed to make room in the conversation');
         }

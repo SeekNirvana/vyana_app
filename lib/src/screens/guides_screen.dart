@@ -155,6 +155,7 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
             voice.queueSpeak(stripGuideMarkdown(sentence));
           }
         }
+        if (runtime.madeRoomForLastReply) history.noteMadeRoom(replyIndex);
       } else {
         final reply = await runtime.generateResponse(
           guide: kind,
@@ -164,6 +165,7 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
         );
         if (!mounted) return;
         history.updateReply(replyIndex, reply);
+        if (runtime.madeRoomForLastReply) history.noteMadeRoom(replyIndex);
         if (aloud() && reply.trim().isNotEmpty) {
           unawaited(voice.speak(stripGuideMarkdown(reply)));
         }
@@ -367,6 +369,7 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
   Widget _buildChat(
       GuidePersona guide, Color ac, List<GuideMessage> messages) {
     final showQuickPrompts = messages.length <= 1 && !_sending;
+    final forgetNoticeAt = ref.watch(chatHistoryProvider).forgetNoticeIndex;
     final quickPrompts = guideDefinitionFor(guide).quickPrompts;
     return ListView.builder(
       controller: _scroll,
@@ -383,12 +386,17 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
         final m = messages[i];
         final pending = !m.fromUser && m.text.isEmpty;
         final canRetry = m.cutOff && i == messages.length - 1 && !_sending;
-        return _Bubble(
+        final bubble = _Bubble(
           fromUser: m.fromUser,
           accent: ac,
           text: pending ? '…' : m.text,
           cutOff: m.cutOff,
           onRetry: canRetry ? () => _retry(guide, i) : null,
+        );
+        if (i != forgetNoticeAt) return bubble;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [bubble, const _ForgetNotice()],
         );
       },
     );
@@ -604,6 +612,27 @@ class _QuickPrompts extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Item 140: shown once, under the reply where Nova first made room.
+class _ForgetNotice extends StatelessWidget {
+  const _ForgetNotice();
+
+  static const text =
+      'This conversation is getting long, so Nova now remembers only the most '
+      'recent part. Start a new conversation for a fresh start.';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.vyana;
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, right: 40, bottom: 12),
+      child: Text(
+        text,
+        style: VyanaType.caption.copyWith(color: t.textMuted, height: 1.4),
       ),
     );
   }
