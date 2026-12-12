@@ -721,7 +721,10 @@ void main() {
       final block = formatNovaData(facts());
       expect(block, contains('today: readiness 62 · HRV 48 (base 55)'));
       expect(block, contains('resting HR 58 (base 54)'));
-      expect(block, contains('yesterday: sleep 6h 50m · score 78'));
+      // Item 139: the night is named; yesterday keeps only its readiness.
+      expect(block, contains('night before last: 6h 50m · score 78'));
+      expect(block, isNot(contains('yesterday: sleep')));
+      expect(block, contains('yesterday: readiness 71'));
     });
 
     test("today's plan covers intent, suggestion and the planned practice",
