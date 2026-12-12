@@ -31,9 +31,25 @@ void main() {
       expect(history.repliesAloud, isFalse);
       history.toggleVoice();
       expect(history.repliesAloud, isTrue);
-      // And it holds for the rest of the conversation, typed or spoken.
+      // It holds while you keep typing.
       history.noteInput(spoken: false);
       expect(history.repliesAloud, isTrue);
+    });
+
+    test('item 135: a tap lasts until you switch how you send', () {
+      history.noteInput(spoken: true);
+      expect(history.repliesAloud, isTrue); // speak → green
+      history.toggleVoice();
+      expect(history.repliesAloud, isFalse); // tap → grey
+      history.noteInput(spoken: true);
+      expect(history.repliesAloud, isTrue); // speak again → green
+      history.noteInput(spoken: false);
+      expect(history.repliesAloud, isFalse); // type → grey
+      history.toggleVoice();
+      history.noteInput(spoken: true);
+      history.noteInput(spoken: false);
+      expect(history.repliesAloud, isFalse,
+          reason: 'switching back to typing drops the earlier tap');
     });
 
     test('speaking, the icon turns voice off', () {
