@@ -59,6 +59,16 @@ void main() {
       expect(history.repliesAloud, isFalse);
     });
 
+    test('item 140: the forgetting note shows once, until a new conversation',
+        () {
+      expect(history.forgetNoticeIndex, isNull);
+      history.noteMadeRoom(7);
+      history.noteMadeRoom(11);
+      expect(history.forgetNoticeIndex, 7, reason: 'once per conversation');
+      history.resume(personaId: 'other', starter: 'Hi');
+      expect(history.forgetNoticeIndex, isNull);
+    });
+
     test('a new conversation starts from the default again', () {
       history
         ..noteInput(spoken: false)

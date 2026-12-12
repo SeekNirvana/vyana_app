@@ -157,6 +157,19 @@ class ChatHistoryController extends ChangeNotifier {
   void _resetVoice() {
     _lastSpoken = false;
     _voiceOverride = null;
+    _forgetNoticeIndex = null;
+  }
+
+  /// Item 140: the reply under which Nova first made room in this
+  /// conversation, shown once with a muted line. In memory only, never
+  /// stored as part of her answer; a new conversation clears it.
+  int? _forgetNoticeIndex;
+  int? get forgetNoticeIndex => _forgetNoticeIndex;
+
+  void noteMadeRoom(int replyIndex) {
+    if (_forgetNoticeIndex != null) return;
+    _forgetNoticeIndex = replyIndex;
+    notifyListeners();
   }
 
   Future<void> _loadSavePref() async {
