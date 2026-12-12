@@ -301,6 +301,14 @@ const double kRestingHrFloor = 40;
 /// failing, and rose would read as a verdict on a lie-in.
 const double kLongSleepHours = 10;
 
+/// Below this many hours a night's sleep shows red: 7, or the person's own
+/// adopted target when that is shorter (§14), so a night they called normal
+/// is never red.
+double sleepRedBelowHours() {
+  final target = sleepScoreDurationTarget.inSeconds / 3600;
+  return target < kSleepHoursMin ? target : kSleepHoursMin;
+}
+
 VitalVerdict vitalVerdict({
   required VitalsMetricKind kind,
   required VitalReferenceRange range,
@@ -330,10 +338,10 @@ VitalVerdict vitalVerdict({
     return (quality: 'level', captionSuffix: null, note: null);
   }
 
-  // Sleep is measured against the user's own target (§14), not the range.
+  // Item 138: red only under 7 h, which matches the "Recommended 7–9 h"
+  // caption; the sleep score still aims for the (8 h or personal) target.
   if (kind == VitalsMetricKind.sleep) {
-    final target = sleepScoreDurationTarget.inSeconds / 3600;
-    if (value < target) {
+    if (value < sleepRedBelowHours()) {
       return (quality: 'poor', captionSuffix: 'BELOW', note: null);
     }
     if (value > kLongSleepHours) {
