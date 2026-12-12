@@ -141,7 +141,16 @@ class ChatHistoryController extends ChangeNotifier {
   }
 
   /// Records how the message about to be sent was given.
+  ///
+  /// Item 135: a tap on the speaker lasts only until you switch between
+  /// typing and speaking, and speaking always gets a spoken reply ("if I
+  /// speak, Nova speaks back"). A tap made while typing holds while you
+  /// keep typing.
   void noteInput({required bool spoken}) {
+    if (spoken || spoken != _lastSpoken) {
+      if (_voiceOverride != null) notifyListeners();
+      _voiceOverride = null;
+    }
     _lastSpoken = spoken;
   }
 
