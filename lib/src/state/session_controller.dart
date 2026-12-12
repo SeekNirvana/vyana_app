@@ -435,7 +435,8 @@ class SessionController extends ChangeNotifier {
       });
     }
 
-    if (ring.isConnected) {
+    // Item 142: a ring-off practice never puts the ring in sport mode.
+    if (ring.isConnected && !isRingOffPractice(activity)) {
       unawaited(ring.repo.startSport(sportType));
       unawaited(ring.repo.setRealtimeData(true));
     }
@@ -546,7 +547,10 @@ class SessionController extends ChangeNotifier {
       final delta = steps - _startSteps!;
       if (delta >= 0) _sessionSteps = delta;
     }
-    if (v.heartRate != null) {
+    // Item 142: with the ring off, the last reading it gave is not this
+    // session's; a ring-off practice records the clock and nothing else.
+    final ringOff = isRingOffPractice(_activity);
+    if (v.heartRate != null && !ringOff) {
       _heartRate = v.heartRate;
       _hrSeries.add(v.heartRate!);
       if (_hrSeries.length > 240) _hrSeries.removeAt(0);
@@ -567,7 +571,7 @@ class SessionController extends ChangeNotifier {
     _checkForgottenSession();
 
     final id = _sessionId;
-    if (id != null) {
+    if (id != null && !ringOff) {
       unawaited(_db.addSample(
         sessionId: id,
         timestamp: DateTime.now(),
@@ -787,7 +791,7 @@ class SessionController extends ChangeNotifier {
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     _notify();
 
-    if (ring.isConnected) {
+    if (ring.isConnected && !isRingOffPractice(activity)) {
       unawaited(ring.repo.startSport(sportTypeCodeForRing(activity.ring)));
       unawaited(ring.repo.setRealtimeData(true));
     }
@@ -858,7 +862,7 @@ class SessionController extends ChangeNotifier {
     _paused = true;
     _pausedAt = DateTime.now();
     final a = _activity;
-    if (a != null && _ring.isConnected) {
+    if (a != null && _ring.isConnected && !isRingOffPractice(a)) {
       await _ring.repo.pauseSport(sportTypeCodeForRing(a.ring));
     }
     _notify();
@@ -873,7 +877,7 @@ class SessionController extends ChangeNotifier {
       _pausedAt = null;
     }
     final a = _activity;
-    if (a != null && _ring.isConnected) {
+    if (a != null && _ring.isConnected && !isRingOffPractice(a)) {
       await _ring.repo.resumeSport(sportTypeCodeForRing(a.ring));
     }
     _notify();
@@ -893,7 +897,7 @@ class SessionController extends ChangeNotifier {
 
     final ring = _ring;
     final a = _activity;
-    if (a != null && ring.isConnected) {
+    if (a != null && ring.isConnected && !isRingOffPractice(a)) {
       await ring.repo.stopSport(sportTypeCodeForRing(a.ring));
       await ring.repo.setRealtimeData(false);
     }

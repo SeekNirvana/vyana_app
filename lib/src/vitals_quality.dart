@@ -1272,3 +1272,29 @@ List<VitalHistoryPoint> withCapturedReadings(
   if (extra.isEmpty) return points;
   return [...points, ...extra]..sort((a, b) => a.time.compareTo(b.time));
 }
+
+/// Item 142: per metric, the last reading taken in the half hour before
+/// [start] and the first in the half hour after [end]. A sauna practice runs
+/// with the ring off, so these are its only numbers.
+({
+  Map<VitalsMetricKind, CapturedReading> before,
+  Map<VitalsMetricKind, CapturedReading> after,
+}) readingsAround(
+  Iterable<CapturedReading> all, {
+  required DateTime start,
+  required DateTime end,
+  Duration window = const Duration(minutes: 30),
+}) {
+  final before = <VitalsMetricKind, CapturedReading>{};
+  final after = <VitalsMetricKind, CapturedReading>{};
+  for (final r in all) {
+    if (!r.at.isAfter(start) && start.difference(r.at) <= window) {
+      final seen = before[r.kind];
+      if (seen == null || r.at.isAfter(seen.at)) before[r.kind] = r;
+    } else if (!r.at.isBefore(end) && r.at.difference(end) <= window) {
+      final seen = after[r.kind];
+      if (seen == null || r.at.isBefore(seen.at)) after[r.kind] = r;
+    }
+  }
+  return (before: before, after: after);
+}

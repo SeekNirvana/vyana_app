@@ -417,6 +417,20 @@ class _SummaryBody extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 22),
+        // Item 142: ring off, so the time and any readings taken around it.
+        if (isRingOffPractice(a)) ...[
+          Row(
+            children: [
+              _SummaryStat(label: 'Total time', value: _fmtDuration(duration)),
+              const Expanded(child: SizedBox.shrink()),
+              const Expanded(child: SizedBox.shrink()),
+            ],
+          ),
+          _BeforeAfterReadings(
+            start: row?.startedAt ?? DateTime.now().subtract(duration),
+            end: row?.endedAt ?? DateTime.now(),
+          ),
+        ] else ...[
         Row(
           children: [
             _SummaryStat(label: 'Duration', value: _fmtDuration(duration)),
@@ -434,6 +448,7 @@ class _SummaryBody extends StatelessWidget {
             _SummaryStat(label: 'Samples', value: '${s['samples'] ?? 0}'),
           ],
         ),
+        ],
         if (((s['distanceMeters'] as int?) ?? 0) > 0) ...[
           const SizedBox(height: 12),
           Row(
@@ -816,6 +831,55 @@ void openPastSession(BuildContext context, SessionRow row) {
   Navigator.of(context).push(
     MaterialPageRoute(builder: (_) => PastSessionScreen(row: row)),
   );
+}
+
+/// Item 142: readings taken by hand just before and after a ring-off
+/// practice, side by side. Nothing when none were taken.
+class _BeforeAfterReadings extends ConsumerWidget {
+  const _BeforeAfterReadings({required this.start, required this.end});
+  final DateTime start;
+  final DateTime end;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = context.vyana;
+    final ring = ref.watch(ringControllerProvider);
+    final (:before, :after) = readingsAround(
+      [for (final k in VitalsMetricKind.values) ...ring.capturedReadingsFor(k)],
+      start: start,
+      end: end,
+    );
+    final kinds = [
+      for (final k in VitalsMetricKind.values)
+        if (before.containsKey(k) || after.containsKey(k)) k,
+    ];
+    if (kinds.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionHead(eyebrow: 'Readings', title: 'Before and after'),
+          for (final k in kinds)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(_metricMeta(k).title,
+                        style: VyanaType.bodySm.copyWith(color: t.text)),
+                  ),
+                  Text(
+                    '${before[k]?.text ?? '—'}  →  ${after[k]?.text ?? '—'}',
+                    style: VyanaType.mono12.copyWith(color: t.textSec),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// §5 (12b) "The morning after": next-morning HRV and that night's sleep,
