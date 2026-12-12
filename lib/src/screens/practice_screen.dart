@@ -1189,6 +1189,14 @@ class _ActivityDetailScreenState extends ConsumerState<ActivityDetailScreen> {
                       accent: ac,
                       initiallyOpen: !everDone,
                     ),
+                    if (heatColdSafetyFor(a) case final safety?) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        safety,
+                        style: VyanaType.caption
+                            .copyWith(color: t.textSec, height: 1.45),
+                      ),
+                    ],
                     if (offersTarget(a, onMyOwn: _onMyOwn)) ...[
                       const SizedBox(height: 6),
                       _TargetRow(
@@ -1298,6 +1306,17 @@ class _ActivityDetailScreenState extends ConsumerState<ActivityDetailScreen> {
     }
     // If the same practice is already running, jump back into it.
     if (!controller.active) {
+      // Item 142: every start of a sauna practice says the ring comes off.
+      if (isRingOffPractice(widget.activity)) {
+        await showVyanaConfirmDialog<bool>(
+          context: context,
+          title: 'Ring off for this one',
+          message: kRingOffCard,
+          confirmLabel: 'OK',
+          cancelLabel: null,
+        );
+        if (!context.mounted) return;
+      }
       // Item 98: the first practice with voice cues asks, once, whether to
       // download Nova's voice. Answering either way starts the practice.
       await maybeOfferNovaVoiceForCues(context, ref);

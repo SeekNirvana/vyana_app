@@ -808,6 +808,22 @@ class _RecoveryBodyState extends State<RecoveryBody> {
   @override
   Widget build(BuildContext context) {
     final t = context.vyana;
+    // Item 142: ring off, so a running clock and nothing else.
+    if (isRingOffPractice(widget.controller.activity)) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_fmtDuration(widget.controller.elapsed),
+                style: VyanaType.displaySerif
+                    .copyWith(color: t.text, fontSize: 56, height: 1)),
+            const SizedBox(height: 8),
+            Text('ring off · running clock',
+                style: VyanaType.mono10.copyWith(color: t.textMuted)),
+          ],
+        ),
+      );
+    }
     final hr = widget.controller.heartRate;
     _baselineHr ??= hr;
     final isCold = widget.controller.activity?.id == 'coldPlunge';
