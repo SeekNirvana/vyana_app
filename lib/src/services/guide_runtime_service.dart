@@ -291,12 +291,19 @@ class GuideRuntimeService {
       // session: the instructions, the current DATA block, the last few
       // turns. The conversation on screen stays whole; only what Nova
       // holds in memory is trimmed.
+      //
+      // Item 139: new numbers mid-conversation (the morning sync) also start
+      // a fresh session. Sent on top, Nova would hold two DATA blocks that
+      // both say "last night"; kept turns are replayed without theirs.
+      final newDataMidConversation =
+          sendData && _sentDataKey != null && _turns.isNotEmpty;
       if (_turns.isNotEmpty &&
-          novaWindowNeedsRoom(
-            used: _systemTokens + _turnTokens,
-            prompt: promptTokens,
-            window: _windowTokens,
-          )) {
+          (newDataMidConversation ||
+              novaWindowNeedsRoom(
+                used: _systemTokens + _turnTokens,
+                prompt: promptTokens,
+                window: _windowTokens,
+              ))) {
         final withData = compose(withData: data.block.trim().isNotEmpty);
         final withDataTokens = await _countTokens(withData);
         final keep = novaTurnsToKeep(
@@ -306,7 +313,7 @@ class GuideRuntimeService {
           window: _windowTokens,
         );
         debugPrint(
-          '[GuideRuntime] window nearly full '
+          '[GuideRuntime] ${newDataMidConversation ? 'new DATA' : 'window nearly full'} '
           '(${_systemTokens + _turnTokens} + $promptTokens of '
           '$_windowTokens); fresh session with the last $keep turn(s).',
         );

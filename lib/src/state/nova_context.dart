@@ -157,13 +157,16 @@ String formatNovaData(NovaFacts f) {
     lines.add('last night: missing · ${f.nightReason.phrase} · $since');
   }
 
+  // Item 139: yesterday's sleep is the night before last. Labelled
+  // "yesterday", Nova (and people) read it as last night, so the night is
+  // named and yesterday keeps only its readiness.
   if (f.yesterday case final y?) {
-    final parts = <String>[
-      if (y.sleepSeconds != null) 'sleep ${novaHoursMinutes(y.sleepSeconds!)}',
+    final night = <String>[
+      if (y.sleepSeconds != null) novaHoursMinutes(y.sleepSeconds!),
       if (y.sleepScore != null) 'score ${y.sleepScore}',
-      if (y.readiness != null) 'readiness ${y.readiness}',
     ];
-    if (parts.isNotEmpty) lines.add('yesterday: ${parts.join(' · ')}');
+    if (night.isNotEmpty) lines.add('night before last: ${night.join(' · ')}');
+    if (y.readiness != null) lines.add('yesterday: readiness ${y.readiness}');
   }
 
   final todayParts = <String>[
