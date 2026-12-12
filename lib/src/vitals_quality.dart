@@ -1175,23 +1175,24 @@ CapturedReading? capturedReadingFrom(
   switch (type) {
     case DeviceAppControlMeasureHealthDataType.heartRate:
       final v = plausibleHeartRate(
-        readInt(map['deviceRealHeartRate'], const ['heartRate', 'value']) ??
+        liveInt(map['deviceRealHeartRate'], const ['heartRate', 'value']) ??
             readInt(map['deviceRealSport'], const ['heartRate']),
       );
       return v == null ? null : whole(VitalsMetricKind.heartRate, v);
     case DeviceAppControlMeasureHealthDataType.bloodOxygen:
       final v = plausibleSpo2(
-        readInt(map['deviceRealBloodOxygen'], const ['bloodOxygen', 'value']),
+        liveInt(map['deviceRealBloodOxygen'], const ['bloodOxygen', 'value']),
       );
       return v == null ? null : whole(VitalsMetricKind.spo2, v);
     case DeviceAppControlMeasureHealthDataType.hrv:
       final v = plausibleHrv(
-        readInt(map['deviceRealECGAlgorithmHRV'], const ['hrv', 'value']),
+        liveInt(map['deviceRealHRV'], const ['hrv', 'value']) ??
+            liveInt(map['deviceRealECGAlgorithmHRV'], const ['hrv', 'value']),
       );
       return v == null ? null : whole(VitalsMetricKind.hrv, v);
     case DeviceAppControlMeasureHealthDataType.bodyTemperature:
       final v = validTemperature(
-        readDouble(map['deviceRealTemperature'], const ['temperature', 'value']),
+        liveDouble(map['deviceRealTemperature'], const ['temperature', 'value']),
       );
       return v == null
           ? null
@@ -1215,7 +1216,7 @@ CapturedReading? capturedReadingFrom(
             );
     case DeviceAppControlMeasureHealthDataType.bloodGlucose:
       final v = plausibleGlucose(
-        readDouble(map['deviceRealBloodGlucose'], const ['bloodGlucose', 'value']),
+        liveDouble(map['deviceRealBloodGlucose'], const ['bloodGlucose', 'value']),
       );
       return v == null
           ? null
@@ -1227,7 +1228,7 @@ CapturedReading? capturedReadingFrom(
             );
     case DeviceAppControlMeasureHealthDataType.pressure:
       final v =
-          readDouble(map['deviceRealPressure'], const ['pressure', 'value']);
+          liveDouble(map['deviceRealPressure'], const ['pressure', 'value']);
       return v == null
           ? null
           : CapturedReading(

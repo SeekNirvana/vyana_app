@@ -1352,11 +1352,13 @@ List<VitalHistoryPoint> _pointsFromHistoryRecords(
     if (timestamp == null || timestamp <= 0 || value == null || value == 0) {
       continue;
     }
+    // Item 144 (3b): "92 bpm", never "92.0 bpm".
+    final text = value % 1 == 0 ? '${value.toInt()}' : '$value';
     points.add(
       VitalHistoryPoint(
         time: DateTime.fromMillisecondsSinceEpoch(timestamp * 1000),
         value: value,
-        label: unit.isEmpty ? '$value' : '$value $unit',
+        label: unit.isEmpty ? text : '$text $unit',
       ),
     );
   }
@@ -2403,19 +2405,10 @@ class RingVitals {
   }
 
   RingVitals mergeLiveEvent(Map<dynamic, dynamic> event) {
-    int? eventInt(String key, List<String> fields) {
-      final payload = event[key];
-      if (payload is num) return payload.toInt();
-      if (payload is String) return int.tryParse(payload);
-      return readInt(payload, fields);
-    }
-
-    double? eventDouble(String key, List<String> fields) {
-      final payload = event[key];
-      if (payload is num) return payload.toDouble();
-      if (payload is String) return double.tryParse(payload);
-      return readDouble(payload, fields);
-    }
+    int? eventInt(String key, List<String> fields) =>
+        liveInt(event[key], fields);
+    double? eventDouble(String key, List<String> fields) =>
+        liveDouble(event[key], fields);
 
     return RingVitals(
       battery: battery,
@@ -2442,7 +2435,8 @@ class RingVitals {
       respirationRate: respirationRate,
       hrv:
           plausibleHrv(
-            eventInt('deviceRealECGAlgorithmHRV', const ['hrv', 'value']),
+            eventInt('deviceRealHRV', const ['hrv', 'value']) ??
+                eventInt('deviceRealECGAlgorithmHRV', const ['hrv', 'value']),
           ) ??
           hrv,
       temperature:

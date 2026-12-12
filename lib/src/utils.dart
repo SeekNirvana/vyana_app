@@ -624,6 +624,22 @@ int? readInt(dynamic source, List<String> names) {
   return int.tryParse(value?.toString() ?? '');
 }
 
+/// A live value from the ring. Heart rate, blood oxygen, temperature and
+/// glucose arrive as a bare number (or its string); blood pressure and HRV
+/// can arrive as a map holding one of [fields]. Shared by the live merge and
+/// the new-reading capture so the two can't disagree (item 144).
+int? liveInt(dynamic payload, List<String> fields) {
+  if (payload is num) return payload.toInt();
+  if (payload is String) return int.tryParse(payload) ?? double.tryParse(payload)?.toInt();
+  return readInt(payload, fields);
+}
+
+double? liveDouble(dynamic payload, List<String> fields) {
+  if (payload is num) return payload.toDouble();
+  if (payload is String) return double.tryParse(payload);
+  return readDouble(payload, fields);
+}
+
 double? readDouble(dynamic source, List<String> names) {
   final value = readAny(source, names);
   if (value is double) return value;
