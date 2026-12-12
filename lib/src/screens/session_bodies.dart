@@ -40,26 +40,35 @@ Widget liveSessionBody(SessionController controller, Color accent) {
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
-/// HR training zone 0–4 (Z1–Z5) from a coarse threshold model. -1 when unknown.
-int hrZoneIndex(int? hr) {
+/// HR training zone 0–4 (Z1–Z5). -1 when unknown. Item 137: with an age,
+/// bands at 60/70/80/90% of max HR = 208 − 0.7 × age (Z1 is everything under
+/// 60%); without one, the fixed bands.
+int hrZoneIndex(int? hr, {int? age}) {
   if (hr == null || hr <= 0) return -1;
-  if (hr < 100) return 0;
-  if (hr < 120) return 1;
-  if (hr < 140) return 2;
-  if (hr < 160) return 3;
+  final List<double> upper;
+  if (age != null && age > 0) {
+    final maxHr = 208 - 0.7 * age;
+    upper = [for (final f in const [0.6, 0.7, 0.8, 0.9]) maxHr * f];
+  } else {
+    upper = const [100, 120, 140, 160];
+  }
+  for (var i = 0; i < upper.length; i++) {
+    if (hr < upper[i]) return i;
+  }
   return 4;
 }
 
 const kZoneLabels = ['Z1 Easy', 'Z2 Steady', 'Z3 Aerobic', 'Z4 Hard', 'Z5 Max'];
 
 class HrZoneBar extends StatelessWidget {
-  const HrZoneBar({super.key, required this.hr});
+  const HrZoneBar({super.key, required this.hr, this.age});
   final int? hr;
+  final int? age;
 
   @override
   Widget build(BuildContext context) {
     final t = context.vyana;
-    final zone = hrZoneIndex(hr);
+    final zone = hrZoneIndex(hr, age: age);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -180,7 +189,7 @@ class IndoorBody extends StatelessWidget {
           const SizedBox(height: 6),
           LiveHrReadout(hr: v, big: true),
           const SizedBox(height: 24),
-          HrZoneBar(hr: v),
+          HrZoneBar(hr: v, age: controller.userAge),
           const SizedBox(height: 20),
           if (controller.hrSeries.length > 1)
             Sparkline(
@@ -480,7 +489,7 @@ class _GpsBodyState extends State<GpsBody> {
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: HrZoneBar(hr: v),
+          child: HrZoneBar(hr: v, age: c.userAge),
         ),
         const SizedBox(height: 16),
       ],
