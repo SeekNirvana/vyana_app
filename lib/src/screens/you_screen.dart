@@ -476,7 +476,8 @@ class YouScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         // ── Nova ──────────────────────────────────────────────────────────
-        const _YouHeading('Nova', 'Where she thinks, and how she sounds'),
+        // Item 136: the old line was cut off and didn't say what these are.
+        const _YouHeading('Nova', 'Model and voice'),
         SettingsGroup(
           rows: [
             // This row claimed "On-device model · nothing leaves the phone"
