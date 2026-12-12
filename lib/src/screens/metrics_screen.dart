@@ -1002,11 +1002,16 @@ List<_VitalRowData> _buildVitalRows(
       deltaOverride: sleepToday == null
           ? null
           : (() {
+              // Item 138: when the row is red, say why.
+              final redBelow = sleepRedBelowHours();
+              final why = sleepToday < redBelow
+                  ? ' · under ${redBelow % 1 == 0 ? '${redBelow.toInt()} h' : _fmtHours(redBelow)}'
+                  : '';
               final base = _baseline(sleepPoints, range.days);
-              if (base == null) return 'First nights — no base yet';
+              if (base == null) return 'First nights — no base yet$why';
               final mins = ((sleepToday - base) * 60).round();
-              if (mins.abs() < 5) return 'Level with base ${_fmtHours(base)}';
-              return '${mins >= 0 ? '+' : '−'}${mins.abs()} min vs base ${_fmtHours(base)}';
+              if (mins.abs() < 5) return 'Level with base ${_fmtHours(base)}$why';
+              return '${mins >= 0 ? '+' : '−'}${mins.abs()} min vs base ${_fmtHours(base)}$why';
             })(),
     ),
     numeric(
