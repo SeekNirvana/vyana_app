@@ -857,9 +857,10 @@ class _StressBandChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.vyana;
-    var values = points.map((p) => p.value).toList();
     // Keep the rhythm readable — show the most recent stretch.
-    if (values.length > 60) values = values.sublist(values.length - 60);
+    final recent =
+        points.length > 60 ? points.sublist(points.length - 60) : points;
+    final values = recent.map((p) => p.value).toList();
     const stressed = Color(0xFFD9975F);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -867,12 +868,26 @@ class _StressBandChart extends StatelessWidget {
         SizedBox(
           height: 88,
           width: double.infinity,
-          child: CustomPaint(
-            painter: _StressBandPainter(
-              values: values,
-              calm: t.green,
-              activated: t.gold,
-              stressed: stressed,
+          child: ChartScrubber(
+            count: values.length < 2 ? 0 : values.length,
+            color: t.text,
+            // Same placement as _StressBandPainter.
+            pointAt: (i, size) => Offset(
+              size.width / (values.length - 1) * i,
+              size.height * (1 - values[i].clamp(0.0, 100.0) / 100),
+            ),
+            labelFor: (i) => (
+              scrubDateLabel(recent[i].time, withTime: true),
+              '${stressZoneLabel(stressZoneForLevel((values[i] / 100).clamp(0.0, 1.0)))}'
+                  ' · ${values[i].round()}',
+            ),
+            child: CustomPaint(
+              painter: _StressBandPainter(
+                values: values,
+                calm: t.green,
+                activated: t.gold,
+                stressed: stressed,
+              ),
             ),
           ),
         ),
