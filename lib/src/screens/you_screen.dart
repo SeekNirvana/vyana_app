@@ -386,7 +386,7 @@ class YouScreen extends ConsumerWidget {
                 label: 'Notifications',
                 subtitle: 'Ring offline, low battery, vitals alerts',
                 trailing: Text(
-                  '${notify.onCount} OF 3 ON',
+                  '${notify.onCount} OF 4 ON',
                   style: VyanaType.mono10.copyWith(color: t.textMuted),
                 ),
                 onTap: () => openNotificationSettings(context),
@@ -445,7 +445,7 @@ class YouScreen extends ConsumerWidget {
                 label: 'Notifications',
                 subtitle: 'Ring offline, low battery, vitals alerts',
                 trailing: Text(
-                  '${notify.onCount} OF 3 ON',
+                  '${notify.onCount} OF 4 ON',
                   style: VyanaType.mono10.copyWith(color: t.textMuted),
                 ),
                 onTap: () => openNotificationSettings(context),

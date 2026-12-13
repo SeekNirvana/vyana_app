@@ -857,6 +857,13 @@ class NotificationSettingsScreen extends ConsumerWidget {
           on: prefs.nudges,
           onTap: () => ctl.setNudges(!prefs.nudges),
         ),
+        _NotifyRow(
+          title: 'Nudge me after sitting still',
+          blurb: 'Fewer than about 100 steps in two hours. At most twice a '
+              'day, never after 9 pm or during a practice.',
+          on: prefs.sitStill,
+          onTap: () => ctl.setSitStill(!prefs.sitStill),
+        ),
         const SizedBox(height: 8),
         Text(
           'If the system permission is denied these stay in-app: the stale-ring '
