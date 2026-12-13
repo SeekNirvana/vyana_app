@@ -118,51 +118,15 @@ class _VyanaShellState extends ConsumerState<VyanaShell>
     unawaited(_offerRestoreThenProfile());
   }
 
-  /// Item 53: the one moment restoring is obvious, and the only one where
-  /// it costs nothing.
-  ///
-  /// Offered before profile setup, and only when the vault is empty —
-  /// someone arriving on a new phone has a backup and no history, and
-  /// nothing here can overwrite anything. Later, in Your data, the same
-  /// act replaces a phone's worth of records and asks first.
+  /// Item 143: a new install gets the welcome tour once. It replaces the
+  /// restore and "Set up profile" sheets: restore is a link on its first
+  /// screen, and the profile form is its fourth step.
   Future<void> _offerRestoreThenProfile() async {
-    final empty = await ref.read(databaseProvider).isEmptyOfUserData();
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || (prefs.getBool(kWelcomeTourSeenKey) ?? false)) return;
+    await prefs.setBool(kWelcomeTourSeenKey, true);
     if (!mounted) return;
-
-    if (empty) {
-      final restored = await showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        isDismissible: false,
-        enableDrag: false,
-        backgroundColor: Colors.transparent,
-        builder: (sheetContext) => _RestoreLaunchSheet(
-          onChoose: () => Navigator.of(sheetContext).pop(true),
-          onFresh: () => Navigator.of(sheetContext).pop(false),
-        ),
-      );
-      if (!mounted) return;
-      if (restored == true) {
-        final done = await runRestoreFlow(context, ref);
-        // A restore brings the profile with it, so asking for one now
-        // would be asking for something they already have.
-        if (done || !mounted) return;
-      }
-    }
-
-    if (!mounted) return;
-    unawaited(showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => _ProfileLaunchSheet(
-        onSetUp: () {
-          Navigator.of(sheetContext).pop();
-          openProfileEditor(context);
-        },
-        onLater: () => Navigator.of(sheetContext).pop(),
-      ),
-    ));
+    await runWelcomeTour(context, ref);
   }
 
   @override
@@ -493,99 +457,6 @@ class VTabBar extends StatelessWidget {
                 ),
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Soft launch prompt until first name and age are saved for wellness baselines.
-class _ProfileLaunchSheet extends StatelessWidget {
-  const _ProfileLaunchSheet({required this.onSetUp, required this.onLater});
-
-  final VoidCallback onSetUp;
-  final VoidCallback onLater;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.vyana;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        0,
-        16,
-        16 + MediaQuery.paddingOf(context).bottom,
-      ),
-      child: Panel(
-        pad: 20,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Welcome to Vyana',
-              style: VyanaType.titleSerif.copyWith(color: t.text, fontSize: 22),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'A quick profile helps baseline heart rate and SpO₂ for your age. '
-              'Everything stays on this device.',
-              style: VyanaType.bodySm.copyWith(color: t.textSec, height: 1.45),
-            ),
-            const SizedBox(height: 18),
-            Cta(label: 'Set up profile', icon: 'user', onTap: onSetUp),
-            const SizedBox(height: 10),
-            Cta(label: 'Not now', icon: 'chevR', solid: false, onTap: onLater),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Item 53: offered on a phone with nothing on it, before anything else.
-///
-/// Worded as a question rather than a warning: on a new phone there is no
-/// risk in either answer, and "Start fresh" is a perfectly good one.
-class _RestoreLaunchSheet extends StatelessWidget {
-  const _RestoreLaunchSheet({required this.onChoose, required this.onFresh});
-
-  final VoidCallback onChoose;
-  final VoidCallback onFresh;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.vyana;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        0,
-        16,
-        16 + MediaQuery.paddingOf(context).bottom,
-      ),
-      child: Panel(
-        pad: 20,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Restore from a backup?',
-              style: VyanaType.titleSerif.copyWith(color: t.text, fontSize: 22),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'If you have a Vyana backup from another phone, this is the '
-              'moment to bring it over. You will need the passphrase it was '
-              'made with.',
-              style: VyanaType.bodySm.copyWith(color: t.textSec, height: 1.45),
-            ),
-            const SizedBox(height: 18),
-            Cta(label: 'Choose backup', icon: 'db', onTap: onChoose),
-            const SizedBox(height: 10),
-            Cta(label: 'Start fresh', icon: 'chevR', solid: false,
-                onTap: onFresh),
           ],
         ),
       ),

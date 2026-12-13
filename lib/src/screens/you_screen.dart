@@ -724,9 +724,24 @@ class YouScreen extends ConsumerWidget {
             // answer to the question this row was pretending to answer.
           ],
         ),
-        const _YouHeading('Vyana', 'About & privacy'),
+        const _YouHeading('Vyana', 'Help, about & privacy'),
         SettingsGroup(
           rows: [
+            // Item 143: the guide on the website, and the tour again.
+            SettingsRow(
+              icon: 'book',
+              iconColor: t.heading,
+              label: 'Help',
+              subtitle: 'How to use Vyana and your ring',
+              onTap: () => openHelpGuide(context),
+            ),
+            SettingsRow(
+              icon: 'repeat',
+              iconColor: t.heading,
+              label: 'Welcome tour',
+              subtitle: 'The intro screens again',
+              onTap: () => replayWelcomeTour(context),
+            ),
             SettingsRow(
               icon: 'info',
               iconColor: t.heading,
