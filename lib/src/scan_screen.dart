@@ -94,7 +94,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
   }
 
   /// The first time someone pairs, show how before they wonder why nothing
-  /// was found: the ring is only discoverable on its charger with the light on.
+  /// was found: Help says to pair with the ring on its charger, lights on.
   Future<void> _showWalkthroughOnce() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted || (prefs.getBool(kPairingWalkthroughSeenKey) ?? false)) return;
