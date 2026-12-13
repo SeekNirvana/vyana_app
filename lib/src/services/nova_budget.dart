@@ -124,7 +124,14 @@ class NovaDay {
     this.hrv,
     this.restingHr,
     this.nightMissing = false,
+    this.fellAsleep,
+    this.woke,
   });
+
+  /// When the night started and ended, a slept-on answer included. Without
+  /// them "I slept until 10 am" asked Nova about something she was never told.
+  final DateTime? fellAsleep;
+  final DateTime? woke;
 
   final DateTime day;
   final int? sleepSeconds;
