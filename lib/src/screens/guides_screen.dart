@@ -7,7 +7,10 @@ part of '../../main.dart';
 /// Nova's chat as a pushed route — Guides is no longer a tab; the Nova pill
 /// above every tab's nav opens this.
 class GuideChatScreen extends StatelessWidget {
-  const GuideChatScreen({super.key});
+  const GuideChatScreen({super.key, this.question});
+
+  /// Typed into the box, not sent: the person can edit it first.
+  final String? question;
 
   @override
   Widget build(BuildContext context) {
@@ -15,24 +18,29 @@ class GuideChatScreen extends StatelessWidget {
     return Scaffold(
       body: DecoratedBox(
         decoration: BoxDecoration(gradient: t.bgGradient),
-        child: const SafeArea(child: GuidesScreen(pushed: true)),
+        child: SafeArea(
+          child: GuidesScreen(pushed: true, question: question),
+        ),
       ),
     );
   }
 }
 
 class GuidesScreen extends ConsumerStatefulWidget {
-  const GuidesScreen({super.key, this.pushed = false});
+  const GuidesScreen({super.key, this.pushed = false, this.question});
 
   /// When pushed (rather than hosted as a tab) the app bar leads with back.
   final bool pushed;
+
+  /// Starts in the message box, e.g. from a chart's "Ask Nova".
+  final String? question;
 
   @override
   ConsumerState<GuidesScreen> createState() => _GuidesScreenState();
 }
 
 class _GuidesScreenState extends ConsumerState<GuidesScreen> {
-  final _input = TextEditingController();
+  late final _input = TextEditingController(text: widget.question);
   final _scroll = ScrollController();
   bool _sending = false;
 

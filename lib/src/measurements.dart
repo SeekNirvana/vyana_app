@@ -1010,9 +1010,13 @@ String _ecgWaveformEmptyText(EcgSessionSnapshot session) {
 }
 
 class TimeSeriesChart extends StatelessWidget {
-  const TimeSeriesChart({required this.points, super.key});
+  const TimeSeriesChart({required this.points, this.askAbout, super.key});
 
   final List<MeasurementSeriesPoint> points;
+
+  /// What the chart measures ("Heart rate"), for its "Ask Nova". Without it
+  /// the label has no button.
+  final String? askAbout;
 
   @override
   Widget build(BuildContext context) {
@@ -1060,6 +1064,17 @@ class TimeSeriesChart extends StatelessWidget {
         scrubDateLabel(sorted[i].time, withTime: true),
         sorted[i].label,
       ),
+      onAsk: askAbout == null
+          ? null
+          : (i) => unawaited(askNovaAbout(
+                context,
+                novaChartQuestion(
+                  what: askAbout!,
+                  value: sorted[i].label,
+                  at: sorted[i].time,
+                  withTime: true,
+                ),
+              )),
       child: CustomPaint(painter: TimeSeriesPainter(points)),
     );
   }
