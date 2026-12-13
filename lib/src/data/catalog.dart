@@ -152,6 +152,14 @@ const String kRingOffCard =
     'records when you start and finish: a running clock, no heart rate or '
     "other readings while the ring is off. Put it back on when you're done.";
 
+/// Item 142: the card shown at every start of a heat or cold practice: the
+/// ring-off advice for the sauna ones, then the safety line. Null otherwise.
+String? heatColdStartCard(Activity a) {
+  final safety = heatColdSafetyFor(a);
+  if (safety == null) return null;
+  return isRingOffPractice(a) ? '$kRingOffCard\n\n$safety' : safety;
+}
+
 /// Item 142: the safety line for the four heat and cold practices, or null.
 String? heatColdSafetyFor(Activity a) {
   if (!kOpenEndedWellnessIds.contains(a.id)) return null;
@@ -178,7 +186,12 @@ List<String> howStepsFor(
   bool onMyOwn = false,
   bool hasTarget = false,
 }) {
-  if (isRingOffPractice(a)) return a.how;
+  // Item 142: the start card's text leads, the safety line under it.
+  if (heatColdSafetyFor(a) case final safety?) {
+    return isRingOffPractice(a)
+        ? [a.how.first, safety, ...a.how.skip(1)]
+        : [safety, ...a.how];
+  }
   List<String> steps;
   if (a.id == kGymActivityId) {
     steps = gymTracksSets
