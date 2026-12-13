@@ -300,7 +300,12 @@ class _ReadinessBlock extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 14),
-        _ReadinessChart(series: values, avg: avg, hue: look.hue),
+        _ReadinessChart(
+          series: values,
+          days: [for (final e in series) e.day],
+          avg: avg,
+          hue: look.hue,
+        ),
         const SizedBox(height: 6),
         Row(
           children: [
@@ -376,11 +381,13 @@ class _RangeControl extends ConsumerWidget {
 class _ReadinessChart extends StatelessWidget {
   const _ReadinessChart({
     required this.series,
+    required this.days,
     required this.avg,
     required this.hue,
   });
 
   final List<int> series;
+  final List<DateTime> days;
   final int? avg;
   final Color hue;
 
@@ -423,16 +430,28 @@ class _ReadinessChart extends StatelessWidget {
         ),
       );
     }
+    final lo = series.reduce(math.min) - 4;
+    final hi = series.reduce(math.max) + 4;
     return SizedBox(
       height: 92,
       width: double.infinity,
-      child: CustomPaint(
-        painter: _ReadinessPainter(
-          series: series,
-          avg: avg,
-          hue: hue,
-          grid: t.mutedInk.withValues(alpha: 0.25),
-          label: t.mutedInk,
+      child: ChartScrubber(
+        count: series.length,
+        color: hue,
+        // Same placement as _ReadinessPainter.
+        pointAt: (i, size) => Offset(
+          (i / (series.length - 1)) * size.width,
+          size.height - 9 - ((series[i] - lo) / (hi - lo)) * (size.height - 18),
+        ),
+        labelFor: (i) => (scrubDateLabel(days[i]), 'Readiness ${series[i]}'),
+        child: CustomPaint(
+          painter: _ReadinessPainter(
+            series: series,
+            avg: avg,
+            hue: hue,
+            grid: t.mutedInk.withValues(alpha: 0.25),
+            label: t.mutedInk,
+          ),
         ),
       ),
     );
