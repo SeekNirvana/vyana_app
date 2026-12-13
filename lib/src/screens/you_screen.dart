@@ -114,12 +114,14 @@ Future<void> reconnectWithFeedback(
   }
   showVyanaSnackBar(
     host,
-    message: "Couldn't reach your ring. Keep it close and try again.",
+    message: "Couldn't reach your ring. Keep it close, on its charger with "
+        'the lights on, and try again.',
     success: false,
-    duration: const Duration(seconds: 6),
+    duration: const Duration(seconds: 8),
     action: SnackBarAction(
-      label: 'Ring screen',
-      onPressed: () => unawaited(openScanner(host, c)),
+      label: 'Show me',
+      onPressed: () =>
+          unawaited(showPairingWalkthrough(host, reconnecting: true)),
     ),
   );
 }

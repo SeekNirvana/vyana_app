@@ -4,12 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vyana/main.dart';
 import 'package:vyana/src/theme/app_theme.dart';
 
-Widget _host({bool reduceMotion = false}) => MaterialApp(
+Widget _host({bool reduceMotion = false, bool reconnecting = false}) =>
+    MaterialApp(
       theme: VyanaTheme.light(),
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: reduceMotion),
-        child: const Scaffold(
-          body: SingleChildScrollView(child: PairingWalkthrough()),
+        child: Scaffold(
+          body: SingleChildScrollView(
+              child: PairingWalkthrough(reconnecting: reconnecting)),
         ),
       ),
     );
@@ -40,9 +42,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('the pairing screen offers it and shows it once', () {
+  testWidgets('a paired ring that will not connect gets Reconnect steps',
+      (tester) async {
+    await tester.pumpWidget(_host(reconnecting: true));
+    expect(find.text('HOW TO CONNECT'), findsOneWidget);
+    for (final step in kReconnectSteps) {
+      expect(find.text(step), findsOneWidget);
+    }
+    expect(find.textContaining('tap Scan'), findsNothing);
+  });
+
+  test('the ring screen always offers it and shows it once', () {
     final src = File('lib/src/scan_screen.dart').readAsStringSync();
-    expect(src, contains("label: 'How to pair'"));
+    expect(src, contains("'How to pair' : 'Connection help'"));
     expect(src, contains('kPairingWalkthroughSeenKey'));
+  });
+
+  test('a failed Reconnect offers it, on the ring screen and everywhere else',
+      () {
+    final scan = File('lib/src/scan_screen.dart').readAsStringSync();
+    final you = File('lib/src/screens/you_screen.dart').readAsStringSync();
+    for (final src in [scan, you]) {
+      expect(src, contains("label: 'Show me'"));
+      expect(src, contains('reconnecting: true'));
+    }
   });
 }
