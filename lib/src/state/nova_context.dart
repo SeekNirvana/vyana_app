@@ -145,6 +145,8 @@ String formatNovaData(NovaFacts f) {
     final parts = <String>[
       if (night.sleepSeconds != null) novaHoursMinutes(night.sleepSeconds!),
       if (night.sleepScore != null) 'score ${night.sleepScore}',
+      if ((night.fellAsleep, night.woke) case (final from?, final to?))
+        '${timeOfDayLabel(from)}–${timeOfDayLabel(to)}',
     ];
     final suffix = f.nightReason == MissingNightReason.recorded
         ? ''
@@ -251,6 +253,8 @@ NovaDay _dayFrom(RingHistory history, DateTime day) {
   return NovaDay(
     day: target,
     sleepSeconds: night?.breakdown.asleepSeconds,
+    fellAsleep: night?.windowStart,
+    woke: night?.windowEnd,
     sleepScore: usable ? night.score : null,
     readiness: readinessScoreFrom(
       sleepScore: usable ? night.score : null,

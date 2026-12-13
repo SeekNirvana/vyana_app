@@ -717,6 +717,23 @@ void main() {
       expect(block, contains('no sync since Mon 9 Nov 23:10'));
     });
 
+    // Reported 13 Dec: "I slept until 10 am" made Nova say she could not see
+    // the sleep at all. Her data had a length and a score but no times, so
+    // a question about waking was a question about something she was never
+    // told, and her rule for that is to report it missing.
+    test('last night carries when you fell asleep and woke', () {
+      final block = formatNovaData(facts(
+        lastNight: NovaDay(
+          day: DateTime(2026, 11, 10),
+          sleepSeconds: 6 * 3600 + 55 * 60,
+          sleepScore: 80,
+          fellAsleep: DateTime(2026, 11, 9, 23, 10),
+          woke: DateTime(2026, 11, 10, 6, 5),
+        ),
+      ));
+      expect(block, contains('last night: 6h 55m · score 80 · 23:10–06:05'));
+    });
+
     test("today's numbers carry their baselines", () {
       final block = formatNovaData(facts());
       expect(block, contains('today: readiness 62 · HRV 48 (base 55)'));
