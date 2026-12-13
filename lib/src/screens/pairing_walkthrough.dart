@@ -12,14 +12,25 @@ const List<String> kPairingSteps = [
   'Keep it near your phone, then tap Scan',
 ];
 
+/// The same steps for a paired ring that won't reconnect.
+const List<String> kReconnectSteps = [
+  'Put the ring in its charger',
+  "Check the ring's lights stay on",
+  'Keep it near your phone, then tap Reconnect',
+];
+
 /// The ring's green light in ring_charger.jpg, as a fraction of the photo.
 const Alignment _kLedAlignment = Alignment(-0.155, 0.307);
 
 /// Its red charging light, beside the green one.
 const Alignment _kRedLedAlignment = Alignment(-0.1, 0.29);
 
-/// A looping, step-by-step "how to pair" in a bottom sheet.
-Future<void> showPairingWalkthrough(BuildContext context) {
+/// A looping, step-by-step "how to pair" in a bottom sheet. [reconnecting]
+/// words it for a paired ring that won't connect.
+Future<void> showPairingWalkthrough(
+  BuildContext context, {
+  bool reconnecting = false,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -28,7 +39,10 @@ Future<void> showPairingWalkthrough(BuildContext context) {
       padding: EdgeInsets.fromLTRB(
         16, 0, 16, 16 + MediaQuery.paddingOf(sheetContext).bottom,
       ),
-      child: const Panel(pad: 18, child: PairingWalkthrough()),
+      child: Panel(
+        pad: 18,
+        child: PairingWalkthrough(reconnecting: reconnecting),
+      ),
     ),
   );
 }
@@ -37,7 +51,9 @@ Future<void> showPairingWalkthrough(BuildContext context) {
 int pairingStepAt(double t) => (t * kPairingSteps.length).floor().clamp(0, 2);
 
 class PairingWalkthrough extends StatefulWidget {
-  const PairingWalkthrough({super.key});
+  const PairingWalkthrough({super.key, this.reconnecting = false});
+
+  final bool reconnecting;
 
   @override
   State<PairingWalkthrough> createState() => _PairingWalkthroughState();
@@ -73,11 +89,13 @@ class _PairingWalkthroughState extends State<PairingWalkthrough>
   Widget build(BuildContext context) {
     final t = context.vyana;
     final still = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final steps = widget.reconnecting ? kReconnectSteps : kPairingSteps;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        MonoEyebrow('HOW TO PAIR', size: 9),
+        MonoEyebrow(widget.reconnecting ? 'HOW TO CONNECT' : 'HOW TO PAIR',
+            size: 9),
         const SizedBox(height: 6),
         Text(
           'Ring in its charger, lights on',
@@ -113,10 +131,10 @@ class _PairingWalkthroughState extends State<PairingWalkthrough>
             final active = still ? -1 : pairingStepAt(_loop.value);
             return Column(
               children: [
-                for (var i = 0; i < kPairingSteps.length; i++)
+                for (var i = 0; i < steps.length; i++)
                   _StepRow(
                     number: i + 1,
-                    text: kPairingSteps[i],
+                    text: steps[i],
                     active: still || i == active,
                   ),
               ],
