@@ -3,15 +3,20 @@ part of '../../main.dart';
 /// Shown once on the first unpaired visit to the pairing screen.
 const String kPairingWalkthroughSeenKey = 'vyana.pairing_walkthrough_seen_v1';
 
-/// The three things that make a ring show up on the first scan.
+/// The three things that make a ring show up on the first scan. Wording
+/// follows the website's Help page: red and green while charging, green only
+/// once full, and lights that don't stay on mean the ring is off-centre.
 const List<String> kPairingSteps = [
   'Put the ring in its charger',
-  'Check the green light is on',
+  "Check the ring's lights stay on",
   'Keep it near your phone, then tap Scan',
 ];
 
-/// The charger LED in ring_charger.jpg, as a fraction of the photo.
+/// The ring's green light in ring_charger.jpg, as a fraction of the photo.
 const Alignment _kLedAlignment = Alignment(-0.155, 0.307);
+
+/// Its red charging light, beside the green one.
+const Alignment _kRedLedAlignment = Alignment(-0.1, 0.29);
 
 /// A looping, step-by-step "how to pair" in a bottom sheet.
 Future<void> showPairingWalkthrough(BuildContext context) {
@@ -48,7 +53,7 @@ class _PairingWalkthroughState extends State<PairingWalkthrough>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Reduced motion: hold on the ring in its charger with the light on.
+    // Reduced motion: hold on the ring in its charger with its lights on.
     if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
       _loop
         ..stop()
@@ -75,14 +80,14 @@ class _PairingWalkthroughState extends State<PairingWalkthrough>
         MonoEyebrow('HOW TO PAIR', size: 9),
         const SizedBox(height: 6),
         Text(
-          'Ring in its charger, light on',
+          'Ring in its charger, lights on',
           style: VyanaType.titleSerif.copyWith(color: t.text, fontSize: 21),
         ),
         const SizedBox(height: 14),
         Semantics(
           image: true,
-          label: 'The ring goes into its charger, the green light comes on, '
-              'and the phone finds it.',
+          label: 'The ring goes into its charger, its red and green lights '
+              'come on, and the phone finds it.',
           child: ExcludeSemantics(
             child: Center(
               child: ConstrainedBox(
@@ -120,8 +125,8 @@ class _PairingWalkthroughState extends State<PairingWalkthrough>
         ),
         const SizedBox(height: 8),
         Text(
-          'The ring sleeps to save battery. On the charger with the light on, '
-          'it is awake and easy to find.',
+          "Lights not staying on? Lift the ring and set it down again, "
+          'centred on the charger.',
           style: VyanaType.caption.copyWith(color: t.textSec, height: 1.4),
         ),
         const SizedBox(height: 16),
@@ -134,7 +139,7 @@ class _PairingWalkthroughState extends State<PairingWalkthrough>
   }
 }
 
-/// One frame of the loop: the ring drops into the charger, the LED glows,
+/// One frame of the loop: the ring drops into the charger, its lights glow,
 /// then signal waves go out to the phone.
 class _Stage extends StatelessWidget {
   const _Stage({required this.t});
@@ -158,6 +163,7 @@ class _Stage extends StatelessWidget {
         0.35 * Curves.easeInOut.transform(_seg(t, 0.64, 0.72));
     final ledOn = _seg(t, 0.3, 0.36) * (1 - _seg(t, 0.95, 1.0));
     final pulse = 0.65 + 0.35 * math.sin(t * math.pi * 2 * 9);
+    final redPulse = 0.75 + 0.25 * math.sin(t * math.pi * 2 * 9 + math.pi);
     final waves = t >= 0.7 && t < 0.95 ? (t - 0.7) / 0.25 : null;
 
     return ColoredBox(
@@ -176,23 +182,35 @@ class _Stage extends StatelessWidget {
                   child: Image.asset('assets/ring_images/ring_charger.jpg',
                       fit: BoxFit.cover),
                 ),
-                if (ledOn > 0)
+                if (ledOn > 0) ...[
+                  _Glow(
+                    at: _kRedLedAlignment,
+                    size: 0.12,
+                    color: const Color(0xFFFF3B30),
+                    alpha: 0.9 * ledOn * redPulse,
+                  ),
+                  // The photo only has the green dot, so the red one is drawn.
                   Align(
-                    alignment: _kLedAlignment,
+                    alignment: _kRedLedAlignment,
                     child: FractionallySizedBox(
-                      widthFactor: 0.16,
-                      heightFactor: 0.16,
+                      widthFactor: 0.022,
+                      heightFactor: 0.022,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          gradient: RadialGradient(colors: [
-                            green.withValues(alpha: 0.9 * ledOn * pulse),
-                            green.withValues(alpha: 0),
-                          ]),
+                          color: const Color(0xFFFF4A3D)
+                              .withValues(alpha: ledOn),
                         ),
                       ),
                     ),
                   ),
+                  _Glow(
+                    at: _kLedAlignment,
+                    size: 0.16,
+                    color: green,
+                    alpha: 0.9 * ledOn * pulse,
+                  ),
+                ],
               ],
             ),
           ),
@@ -237,7 +255,42 @@ class _Stage extends StatelessWidget {
   }
 }
 
-/// A ring of signal spreading out from the LED.
+/// One of the ring's lights, glowing.
+class _Glow extends StatelessWidget {
+  const _Glow({
+    required this.at,
+    required this.size,
+    required this.color,
+    required this.alpha,
+  });
+
+  final Alignment at;
+  final double size;
+  final Color color;
+  final double alpha;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: at,
+      child: FractionallySizedBox(
+        widthFactor: size,
+        heightFactor: size,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(colors: [
+              color.withValues(alpha: alpha),
+              color.withValues(alpha: 0),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A ring of signal spreading out from the ring's lights.
 class _Wave extends StatelessWidget {
   const _Wave({required this.progress, required this.color});
 
