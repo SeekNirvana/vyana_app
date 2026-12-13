@@ -17,6 +17,19 @@ void main() {
     expect(isRingOffPractice(activityById('coldPlunge')), isFalse);
   });
 
+  test('the start card: ring off then safety for sauna; safety for plunge',
+      () {
+    final sauna = activityById('sauna')!;
+    final plunge = activityById('coldPlunge')!;
+    expect(heatColdStartCard(sauna),
+        '$kRingOffCard\n\n${heatColdSafetyFor(sauna)}');
+    expect(heatColdStartCard(plunge), heatColdSafetyFor(plunge));
+    expect(howStepsFor(sauna).take(2),
+        [kRingOffCard, heatColdSafetyFor(sauna)]);
+    expect(howStepsFor(plunge).first, heatColdSafetyFor(plunge));
+    expect(heatColdStartCard(activityById('breathwork')!), isNull);
+  });
+
   test('all four heat and cold practices carry the safety line', () {
     String safety(String id) => heatColdSafetyFor(activityById(id)!)!;
     for (final id in ['sauna', 'coldPlunge', 'saunaCold', 'saunaSwim']) {
