@@ -116,6 +116,7 @@ part 'src/screens/ecg_screen.dart';
 part 'src/screens/profile_screen.dart';
 part 'src/screens/ring_data_screen.dart';
 part 'src/screens/ring_onboarding_screen.dart';
+part 'src/screens/welcome_tour_screen.dart';
 part 'src/mwa_wallet_picker.dart';
 part 'src/screens/wallet_screen.dart';
 part 'src/screens/ring_orders_screen.dart';
