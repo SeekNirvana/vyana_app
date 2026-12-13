@@ -881,6 +881,16 @@ class _StressBandChart extends StatelessWidget {
               '${stressZoneLabel(stressZoneForLevel((values[i] / 100).clamp(0.0, 1.0)))}'
                   ' · ${values[i].round()}',
             ),
+            onAsk: (i) => unawaited(askNovaAbout(
+              context,
+              novaChartQuestion(
+                what: 'Stress',
+                value: '${values[i].round()} '
+                    '(${stressZoneLabel(stressZoneForLevel((values[i] / 100).clamp(0.0, 1.0))).toLowerCase()})',
+                at: recent[i].time,
+                withTime: true,
+              ),
+            )),
             child: CustomPaint(
               painter: _StressBandPainter(
                 values: values,

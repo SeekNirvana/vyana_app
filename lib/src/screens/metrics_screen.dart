@@ -444,6 +444,14 @@ class _ReadinessChart extends StatelessWidget {
           size.height - 9 - ((series[i] - lo) / (hi - lo)) * (size.height - 18),
         ),
         labelFor: (i) => (scrubDateLabel(days[i]), 'Readiness ${series[i]}'),
+        onAsk: (i) => unawaited(askNovaAbout(
+          context,
+          novaChartQuestion(
+            what: 'Readiness',
+            value: '${series[i]}',
+            at: days[i],
+          ),
+        )),
         child: CustomPaint(
           painter: _ReadinessPainter(
             series: series,
