@@ -15,23 +15,33 @@ class NotificationPrefs {
     this.ringAndData = true,
     this.healthAlerts = true,
     this.nudges = false,
+    this.sitStill = true,
   });
 
   final bool ringAndData;
   final bool healthAlerts;
   final bool nudges;
 
-  int get onCount => (ringAndData ? 1 : 0) + (healthAlerts ? 1 : 0) + (nudges ? 1 : 0);
+  /// Item 141: "Nudge me after sitting still", on by default.
+  final bool sitStill;
+
+  int get onCount =>
+      (ringAndData ? 1 : 0) +
+      (healthAlerts ? 1 : 0) +
+      (nudges ? 1 : 0) +
+      (sitStill ? 1 : 0);
 
   NotificationPrefs copyWith({
     bool? ringAndData,
     bool? healthAlerts,
     bool? nudges,
+    bool? sitStill,
   }) =>
       NotificationPrefs(
         ringAndData: ringAndData ?? this.ringAndData,
         healthAlerts: healthAlerts ?? this.healthAlerts,
         nudges: nudges ?? this.nudges,
+        sitStill: sitStill ?? this.sitStill,
       );
 }
 
@@ -43,6 +53,7 @@ class NotificationPrefsController extends StateNotifier<NotificationPrefs> {
   static const _kRing = 'vyana.notify.ring_and_data';
   static const _kHealth = 'vyana.notify.health_alerts';
   static const _kNudges = 'vyana.notify.nudges';
+  static const _kSitStill = 'vyana.notify.sit_still';
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -51,6 +62,7 @@ class NotificationPrefsController extends StateNotifier<NotificationPrefs> {
       ringAndData: prefs.getBool(_kRing) ?? true,
       healthAlerts: prefs.getBool(_kHealth) ?? true,
       nudges: prefs.getBool(_kNudges) ?? false,
+      sitStill: prefs.getBool(_kSitStill) ?? true,
     );
   }
 
@@ -67,6 +79,11 @@ class NotificationPrefsController extends StateNotifier<NotificationPrefs> {
   Future<void> setNudges(bool on) async {
     state = state.copyWith(nudges: on);
     await _save(_kNudges, on);
+  }
+
+  Future<void> setSitStill(bool on) async {
+    state = state.copyWith(sitStill: on);
+    await _save(_kSitStill, on);
   }
 
   Future<void> _save(String key, bool value) async {
@@ -676,6 +693,7 @@ Future<NotificationPrefs> loadNotificationPrefs(
       ringAndData: store.getBool(NotificationPrefsController._kRing) ?? true,
       healthAlerts: store.getBool(NotificationPrefsController._kHealth) ?? true,
       nudges: store.getBool(NotificationPrefsController._kNudges) ?? false,
+      sitStill: store.getBool(NotificationPrefsController._kSitStill) ?? true,
     );
 
 /// Main-isolate entry point: builds the snapshot from the live controller,
@@ -693,13 +711,133 @@ class RingAlertService {
       band: TrainingFrequencyX.fromName(profile?.trainingFrequency),
     );
     await snapshot.save();
+    final prefs = _ref.read(notificationPrefsProvider);
+    final store = await SharedPreferences.getInstance();
     await evaluateRingAlerts(
       snapshot: snapshot,
-      prefs: _ref.read(notificationPrefsProvider),
-      store: await SharedPreferences.getInstance(),
+      prefs: prefs,
+      store: store,
       notify: VitalsNotificationService.instance,
     );
+    if (prefs.sitStill) await _maybeNudgeSitStill(c, store);
   }
+
+  Future<void> _maybeNudgeSitStill(RingController c, SharedPreferences store) async {
+    final now = DateTime.now();
+    final h = c.history;
+    final shown = [
+      for (final ms in store.getStringList(kSitStillShownKey) ?? const <String>[])
+        if (int.tryParse(ms) case final v?) DateTime.fromMillisecondsSinceEpoch(v),
+    ];
+    final quietMs = store.getInt(kSitStillQuietFromKey);
+    final due = sitStillNudgeDue(
+      now: now,
+      syncedAt: c.lastSyncedAt,
+      stepsLastTwoHours: stepsInWindow(h.steps, now.subtract(kSitStillWindow), now),
+      lastNightSynced: sleepNightForToday(h.sleepNights, now: now) != null,
+      todayReadExists: HomeDashboard.from(c).readinessScore != null,
+      practiceActive: c.sessionActive,
+      practiceEndedAt: c.sessionEndedAt,
+      charging: c.isCharging,
+      lastHrAt: latestRecordTime(h.heartRate),
+      shown: shown,
+      quietFrom:
+          quietMs == null ? null : DateTime.fromMillisecondsSinceEpoch(quietMs),
+    );
+    if (!due) return;
+    final today = DateTime(now.year, now.month, now.day);
+    await store.setStringList(kSitStillShownKey, [
+      for (final s in shown)
+        if (!s.isBefore(today)) '${s.millisecondsSinceEpoch}',
+      '${now.millisecondsSinceEpoch}',
+    ]);
+    await store.setInt(kSitStillQuietFromKey, now.millisecondsSinceEpoch);
+    await VitalsNotificationService.instance.showSitStillNudge();
+  }
+}
+
+// ── Item 141: the sitting-still nudge ──────────────────────────────────────
+const kSitStillShownKey = 'vyana.nudge.sit_still.shown';
+const kSitStillSteps = 100;
+const kSitStillWindow = Duration(hours: 2);
+const kSitStillQuiet = Duration(hours: 2);
+const kSitStillPerDay = 2;
+const kSitStillEndHour = 21;
+const kSitStillAfterPractice = Duration(minutes: 30);
+
+/// No heart rate for this long and the ring is taken to be off the finger.
+const kSitStillWornWithin = Duration(hours: 1);
+
+/// Step data older than this says nothing about the last two hours.
+const kSitStillSyncFresh = Duration(minutes: 15);
+
+/// Whether to say "Looks like you've been sitting still for 2 hours" now.
+/// Only for someone who is up (last night synced, today's read exists, before
+/// 21:00), wearing the ring (recent heart rate), off the charger, not in or
+/// just after a practice; at most twice a day, and quiet for two hours after
+/// the last nudge or any answer to it.
+bool sitStillNudgeDue({
+  required DateTime now,
+  required DateTime? syncedAt,
+  required int stepsLastTwoHours,
+  required bool lastNightSynced,
+  required bool todayReadExists,
+  required bool practiceActive,
+  required DateTime? practiceEndedAt,
+  required bool charging,
+  required DateTime? lastHrAt,
+  required List<DateTime> shown,
+  required DateTime? quietFrom,
+}) {
+  if (syncedAt == null || now.difference(syncedAt) > kSitStillSyncFresh) {
+    return false;
+  }
+  if (!lastNightSynced || !todayReadExists) return false;
+  if (now.hour >= kSitStillEndHour) return false;
+  if (practiceActive) return false;
+  if (practiceEndedAt != null &&
+      now.difference(practiceEndedAt) < kSitStillAfterPractice) {
+    return false;
+  }
+  if (charging) return false;
+  if (lastHrAt == null || now.difference(lastHrAt) > kSitStillWornWithin) {
+    return false;
+  }
+  final today = DateTime(now.year, now.month, now.day);
+  if (shown.where((s) => !s.isBefore(today)).length >= kSitStillPerDay) {
+    return false;
+  }
+  if (quietFrom != null && now.difference(quietFrom) < kSitStillQuiet) {
+    return false;
+  }
+  return stepsLastTwoHours < kSitStillSteps;
+}
+
+/// Steps in records stamped within [from, to]. History syncs re-send the
+/// same interval many times, so each timestamp counts once.
+int stepsInWindow(List<dynamic> records, DateTime from, DateTime to) {
+  final byTs = <int, int>{};
+  final fromS = from.millisecondsSinceEpoch ~/ 1000;
+  final toS = to.millisecondsSinceEpoch ~/ 1000;
+  for (final r in records) {
+    final ts = timestampOf(r);
+    if (ts == null || ts < fromS || ts > toS) continue;
+    final steps = readInt(r, const ['step', 'steps']) ?? 0;
+    byTs[ts] = math.max(byTs[ts] ?? 0, steps);
+  }
+  return byTs.values.fold(0, (sum, s) => sum + s);
+}
+
+/// The newest record's time, or null when there are none.
+DateTime? latestRecordTime(List<dynamic> records) {
+  int? newest;
+  for (final r in records) {
+    final ts = timestampOf(r);
+    if (ts != null && (newest == null || ts > newest)) newest = ts;
+  }
+  return newest == null
+      ? null
+      : DateTime.fromMillisecondsSinceEpoch(newest * 1000);
 }
 
 final ringAlertServiceProvider =
