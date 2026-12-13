@@ -84,12 +84,22 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     _vitals = widget.vitals;
     if (_pairedRing == null) {
       unawaited(_scan());
+      unawaited(_showWalkthroughOnce());
     } else {
       _status = _connected
           ? 'Connected to ${_pairedRing!.displayName}'
           : 'Paired with ${_pairedRing!.displayName}';
       _scanHint = 'Unpair this PRANA ring before scanning for another one.';
     }
+  }
+
+  /// The first time someone pairs, show how before they wonder why nothing
+  /// was found: the ring is only discoverable on its charger with the light on.
+  Future<void> _showWalkthroughOnce() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || (prefs.getBool(kPairingWalkthroughSeenKey) ?? false)) return;
+    await prefs.setBool(kPairingWalkthroughSeenKey, true);
+    if (mounted) await showPairingWalkthrough(context);
   }
 
   Future<void> _scan() async {
@@ -493,6 +503,13 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
                       ],
                     ),
                   ),
+                  if (_pairedRing == null)
+                    BorderedPill(
+                      label: 'How to pair',
+                      icon: 'info',
+                      color: t.green,
+                      onTap: () => unawaited(showPairingWalkthrough(context)),
+                    ),
                 ],
               ),
               const SizedBox(height: 14),
