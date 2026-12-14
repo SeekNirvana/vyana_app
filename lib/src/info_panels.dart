@@ -1585,6 +1585,31 @@ class HistoryLogScreen extends StatelessWidget {
                       status.path,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    // So a tester can send the log, with the ring's
+                    // feature list from every sync, to whoever is debugging.
+                    if (status.batchCount > 0) ...[
+                      const SizedBox(height: 10),
+                      Cta(
+                        label: 'Share log',
+                        icon: 'download',
+                        solid: false,
+                        onTap: () async {
+                          final delivery = exportDelivery(
+                            await const FileExchangeService().offerFile(
+                              file: File(status.path),
+                              subject: 'Vyana sync log',
+                            ),
+                          );
+                          if (!context.mounted) return;
+                          showVyanaSnackBar(
+                            context,
+                            message: delivery.message,
+                            icon: delivery.success ? 'check' : 'alert',
+                            success: delivery.success,
+                          );
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),

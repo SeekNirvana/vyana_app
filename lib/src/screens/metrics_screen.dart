@@ -1134,7 +1134,9 @@ class _AllVitalsBlock extends StatelessWidget {
     final t = context.vyana;
     final rows = _buildVitalRows(controller, range, trainingFrequency, t);
     final key = rows.take(4).toList();
-    final other = rows.skip(4).toList();
+    // A vital this ring neither offers nor has ever recorded is left out,
+    // rather than shown greyed out as "not on this ring".
+    final other = rows.skip(4).where((r) => r.supported).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
