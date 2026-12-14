@@ -861,7 +861,9 @@ List<_VitalRowData> _buildVitalRows(
     String? deltaOverride,
   }) {
     final range_ = referenceRangeFor(kind, trainingFrequency: band);
-    final ok = supported(keys);
+    // Readings the ring recorded outrank a feature list that says no:
+    // if the ring recorded it, it measures it.
+    final ok = supported(keys) || points.isNotEmpty;
     final fmt = format ?? (v) => digits == 0 ? '${v.round()}' : v.toStringAsFixed(digits);
     if (!ok) {
       return _VitalRowData(
