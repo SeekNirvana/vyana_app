@@ -1,5 +1,54 @@
 # Changelog
 
+## v1.1.8 — 2026-12-14 · Help pairing the ring, and reading your charts by touch
+
+**TL;DR**
+
+- **Pairing:** a looping walkthrough shows the ring in its charger with its
+  red and green lights on, near the phone. It opens once before the first
+  pair, from "How to pair" any time, and from "Connection help" or "Show me"
+  when a paired ring won't reconnect.
+- **Charts:** hold a finger on a chart and drag to read each day and value.
+  Let go and "Ask Nova" asks about that exact point.
+- **Nova:** last night is last night (not the night before), she knows when
+  it started and ended, she speaks only once her reply is written, and she
+  says once when a long conversation forgets its start.
+- **Glucose:** checked against the real ring: it reports glucose and the
+  readings reach the Glucose chart. A test now guards that.
+- **Still open:** most of this release has not been run on a phone. See Known.
+
+### Added
+
+- A how-to-pair walkthrough on the ring screen, also offered when a
+  reconnect fails (pairing).
+- Hold-and-drag reading on the Stress, Readiness, Sleep and vitals charts,
+  with Ask Nova about the held point (charts).
+- A welcome tour on first open, and Help in the app (#143).
+- A nudge after two hours of sitting still, which you can turn off (#141).
+- The sauna practices run with the ring off, with a start card and safety
+  line on all four (#142).
+
+### Fixed
+
+- Readings no longer report failure when the ring did measure (#144).
+- Nova no longer gives the night before last as last night (#139), and is
+  told when last night started and ended.
+- Nova speaks her reply only after it is fully written (#134); the speaker
+  icon follows how you sent again after a tap (#135).
+- Workout report counts every second, with heart-rate zones from your age
+  (#137).
+- Sleep turns red only under 7 hours (#138).
+- The Nova heading on You reads "Model and voice" (#136).
+
+### Known
+
+- The pairing walkthrough, chart reading and Ask Nova were checked in tests
+  and rendered frames, not yet on a phone.
+- vyana_sdk v0.2.8 is not in this release: it keeps the decimal of a live
+  glucose test on Android (5.6, not 5) and keeps blood pressure that arrives
+  with HRV. It waits on push access to the SDK repository; this release is
+  built on v0.2.7.
+
 ## v1.1.7 — 2026-11-19 · Nova finishes her sentences, and nothing is lost on the way
 
 **TL;DR**
