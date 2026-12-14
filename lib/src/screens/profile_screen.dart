@@ -5,7 +5,12 @@ Future<void> openProfileEditor(BuildContext context) => Navigator.of(context)
 
 /// Local profile editor — first name, last name, age, gender, height, weight.
 class ProfileEditorScreen extends ConsumerStatefulWidget {
-  const ProfileEditorScreen({super.key});
+  const ProfileEditorScreen({super.key, this.inTour = false});
+
+  /// Item 143: step 4 of the welcome tour. Same fields, plus how often you
+  /// train; Continue or Later. Pops whether to offer the cycle sheet, so the
+  /// tour shows it before its last step.
+  final bool inTour;
 
   @override
   ConsumerState<ProfileEditorScreen> createState() =>
@@ -45,6 +50,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           w == w.roundToDouble() ? '${w.round()}' : w.toStringAsFixed(1);
     }
     _gender = profile.gender;
+    _training = TrainingFrequencyX.fromName(profile.trainingFrequency);
     _initialized = true;
   }
 
@@ -86,6 +92,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         _fieldOk(_weight.text, _minWeightKg, _maxWeightKg);
   }
 
+  TrainingFrequency? _training;
+
   Future<void> _save() async {
     if (!_canSave) return;
     final first = _firstName.text.trim();
@@ -119,6 +127,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             clearHeightCm: height == null,
             weightKg: weight,
             clearWeightKg: weight == null,
+            trainingFrequency: widget.inTour ? _training?.name : null,
           ),
         );
     if (!mounted) return;
@@ -140,6 +149,10 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     final offerCycle =
         becameFemale && !(before?.cycleSheetSeen ?? false);
     final navigator = Navigator.of(context);
+    if (widget.inTour) {
+      navigator.pop(offerCycle);
+      return;
+    }
     final shellContext = navigator.context;
     navigator.pop();
     if (!offerCycle) return;
@@ -189,20 +202,25 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       ),
       data: (profile) {
         _seedFrom(profile);
+        final tour = widget.inTour;
         return _EditorScaffold(
-          title: 'Your profile',
-          sub: 'You',
-          ctaLabel: 'Save profile',
-          ctaIcon: 'check',
+          title: tour ? 'Tell Vyana about you' : 'Your profile',
+          sub: tour ? '4 of 5 · About you' : 'You',
+          ctaLabel: tour ? 'Continue' : 'Save profile',
+          ctaIcon: tour ? 'chevR' : 'check',
           canSave: _canSave,
           onSave: _save,
           children: [
             Text(
-              'Stored only on this device. Age helps baseline heart rate and SpO₂.',
+              tour
+                  ? 'Your age and how often you train set the healthy ranges '
+                      'for your heart rate and SpO₂. It stays on this phone. '
+                      'Change it any time in You.'
+                  : 'Stored only on this device. Age helps baseline heart rate and SpO₂.',
               style: VyanaType.caption.copyWith(color: t.textSec, height: 1.45),
             ),
             const SizedBox(height: 16),
-            _profileLabel('First name'),
+            _profileLabel(tour ? 'First name *' : 'First name'),
             _FieldBox(
               child: TextField(
                 controller: _firstName,
@@ -232,7 +250,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            _profileLabel('Age'),
+            _profileLabel(tour ? 'Age *' : 'Age'),
             _FieldBox(
               child: TextField(
                 controller: _age,
@@ -304,6 +322,39 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             if (!_fieldOk(_weight.text, _minWeightKg, _maxWeightKg))
               _fieldNote('Between ${_minWeightKg.round()} and '
                   '${_maxWeightKg.round()} kg, or leave it blank.'),
+            if (tour) ...[
+              const SizedBox(height: 16),
+              _profileLabel('How often do you train?'),
+              Row(
+                children: [
+                  for (final (f, label) in const [
+                    (TrainingFrequency.mostDays, 'Most days'),
+                    (TrainingFrequency.fewTimesAWeek, 'Few times a week'),
+                    (TrainingFrequency.rarely, 'Rarely'),
+                  ])
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                            right: f == TrainingFrequency.rarely ? 0 : 8),
+                        child: Pill(
+                          label: label,
+                          active: _training == f,
+                          onTap: () => setState(() => _training = f),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text('* required · the rest is optional',
+                  style: VyanaType.caption.copyWith(color: t.textMuted)),
+              const SizedBox(height: 12),
+              Cta(
+                label: 'Later',
+                solid: false,
+                onTap: () => Navigator.of(context).pop(false),
+              ),
+            ],
           ],
         );
       },

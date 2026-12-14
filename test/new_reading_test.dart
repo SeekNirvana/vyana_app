@@ -126,4 +126,54 @@ void main() {
     expect(source, isNot(contains('_plausibleVitalForType')));
     expect(source, isNot(contains('? 1 : null')));
   });
+
+  // Item 144: the ring plugin sends most live values as a bare number.
+  group('item 144: the event shapes the ring really sends', () {
+    CapturedReading? read(Map<dynamic, dynamic> m,
+            DeviceAppControlMeasureHealthDataType t) =>
+        capturedReadingFrom(m, t, at: at);
+
+    test('bare heart rate is read; zero is no reading', () {
+      expect(read({'deviceRealHeartRate': 72},
+              DeviceAppControlMeasureHealthDataType.heartRate)!.value, 72);
+      expect(read({'deviceRealHeartRate': 0},
+              DeviceAppControlMeasureHealthDataType.heartRate), isNull);
+    });
+
+    test('bare blood oxygen, temperature and glucose are read', () {
+      expect(read({'deviceRealBloodOxygen': 97},
+              DeviceAppControlMeasureHealthDataType.bloodOxygen)!.text, '97');
+      expect(read({'deviceRealTemperature': 36.43},
+              DeviceAppControlMeasureHealthDataType.bodyTemperature)!.text, '36.4');
+      expect(read({'deviceRealBloodGlucose': 5.6},
+              DeviceAppControlMeasureHealthDataType.bloodGlucose)!.text, '5.6');
+    });
+
+    test('HRV arrives as deviceRealHRV, a number or a string (iPhone)', () {
+      expect(read({'deviceRealHRV': 48},
+              DeviceAppControlMeasureHealthDataType.hrv)!.value, 48);
+      expect(read({'deviceRealHRV': '48'},
+              DeviceAppControlMeasureHealthDataType.hrv)!.value, 48);
+    });
+
+    test('blood pressure and HRV in one event are both read', () {
+      final event = {
+        'deviceRealBloodPressure': {
+          'systolicBloodPressure': 101,
+          'diastolicBloodPressure': 68,
+        },
+        'deviceRealHRV': 52,
+      };
+      expect(read(event, DeviceAppControlMeasureHealthDataType.bloodPressure)!
+          .text, '101/68');
+      expect(read(event, DeviceAppControlMeasureHealthDataType.hrv)!.value, 52);
+    });
+
+    test('the live merge reads the same bare values', () {
+      final merged = const RingVitals().mergeLiveEvent(
+          {'deviceRealHeartRate': 92, 'deviceRealHRV': 52});
+      expect(merged.heartRate, 92);
+      expect(merged.hrv, 52);
+    });
+  });
 }

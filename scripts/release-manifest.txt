@@ -149,8 +149,7 @@ Did your period end on
 When did your last period start?
 CONNECTING TO YOUR RING
 Reaching your ring
-Keep it close and try again.
-Ring screen
+on its charger with the lights on, and try again.
 ON THE CHARGER
 PRANA rings
 LAST 7 DAYS
@@ -291,3 +290,20 @@ Backups go only where you save them
 
 # v1.1.7 — Unstaged sleep is counted and drawn (105)
 Unstaged sleep
+
+# v1.1.8 — How-to-pair walkthrough and reconnect help
+Ring in its charger, lights on
+Keep it near your phone, then tap Reconnect
+Connection help
+
+# v1.1.8 — Hold a chart, Ask Nova about the point
+What might explain it?
+
+# v1.1.8 — Sitting nudge (141), sauna ring-off (142), welcome tour (143)
+Nudge me after sitting still
+Time for a break?
+Ring off for this one
+See this tour again in
+
+# v1.1.8 — Nova settings heading (136)
+Model and voice

@@ -100,13 +100,13 @@ class _VitalsDetailScreenState extends State<VitalsDetailScreen> {
                 _MetricHero(
                   icon: meta.icon,
                   accent: meta.accent,
-                  value: _currentValue(controller, metric),
+                  value: _heroValue(controller, metric, meta.unit, points),
                   unit: meta.unit,
                   // Bug 25 (1): say which value this is. Without it the big
                   // number looks like the reading just taken, and a spot
                   // measurement that did not move it looked like a failure.
                   caption: _heroCaption(metric, meta.caption),
-                  spot: _spotReadingLine(controller, metric, meta.unit),
+                  spot: _latestLine(controller, metric, meta.unit, points),
                 ),
                 const SizedBox(height: 16),
                 if (points.length >= 2) ...[
@@ -469,8 +469,9 @@ class _MetricHero extends StatelessWidget {
   final String unit;
   final String caption;
 
-  /// The spot reading just taken, where the hero itself is a day value.
-  final String? spot;
+  /// The newest reading, where the hero itself is a day value; green while
+  /// it is one just taken.
+  final ({String text, bool fresh})? spot;
 
   @override
   Widget build(BuildContext context) {
@@ -519,8 +520,10 @@ class _MetricHero extends StatelessWidget {
                 if (spot case final line?) ...[
                   const SizedBox(height: 4),
                   Text(
-                    line,
-                    style: VyanaType.mono12.copyWith(color: t.textSec),
+                    line.text,
+                    style: VyanaType.mono12.copyWith(
+                      color: line.fresh ? t.green : t.textSec,
+                    ),
                   ),
                 ],
               ],
@@ -741,27 +744,77 @@ _MetricMeta _metricMeta(VitalsMetricKind kind) => switch (kind) {
 /// Whose value the hero is showing. Only the two day-scoped vitals need
 /// saying; everywhere else the hero is simply the latest reading.
 String _heroCaption(VitalsMetricKind kind, String fallback) => switch (kind) {
-      VitalsMetricKind.heartRate => 'Resting',
+      VitalsMetricKind.heartRate => 'Resting · from last night',
       VitalsMetricKind.hrv => 'Overnight',
       _ => fallback,
     };
 
-/// `Just now · 72 ms · 09:31` — the spot reading the user just took, on its
-/// own line, for the vitals whose hero is a day value (bug 25 (1)).
-String? _spotReadingLine(
+/// How long a reading just taken reads "Just now" before it becomes "Latest".
+const _justNowFor = Duration(minutes: 5);
+
+String _clockOrDate(DateTime at) {
+  final now = DateTime.now();
+  final sameDay =
+      at.year == now.year && at.month == now.month && at.day == now.day;
+  return sameDay
+      ? '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}'
+      : timeLabel(at);
+}
+
+/// Item 144 (3): under a day-value hero (heart rate, HRV), the newest reading
+/// of any kind: `Just now · 92 bpm · 10:44` in green right after one is
+/// taken, then `Latest · 92 bpm · 10:44`.
+({String text, bool fresh})? _latestLine(
   RingController controller,
   VitalsMetricKind kind,
   String unit,
+  List<VitalHistoryPoint> points,
 ) {
   if (kind != VitalsMetricKind.heartRate && kind != VitalsMetricKind.hrv) {
     return null;
   }
   final outcome = controller.lastMeasurement;
-  if (outcome == null || !outcome.captured || outcome.value == null) {
-    return null;
+  if (outcome != null &&
+      outcome.captured &&
+      outcome.value != null &&
+      DateTime.now().difference(outcome.at) < _justNowFor) {
+    return (
+      text: 'Just now · ${outcome.value}${unit.isEmpty ? '' : ' $unit'} · '
+          '${outcome.clockLabel}',
+      fresh: true,
+    );
   }
-  return 'Just now · ${outcome.value}${unit.isEmpty ? '' : ' $unit'} · '
-      '${outcome.clockLabel}';
+  if (points.isEmpty) return null;
+  final newest = points.last;
+  return (
+    text: 'Latest · ${newest.label} · ${_clockOrDate(newest.time)}',
+    fresh: false,
+  );
+}
+
+/// Item 144 (3): pages whose hero is "Latest" show the newest reading by
+/// time, from the list (ring history plus readings taken by hand), so a new
+/// reading shows at once and the hero never falls back to an older value.
+String _heroValue(
+  RingController controller,
+  VitalsMetricKind kind,
+  String unit,
+  List<VitalHistoryPoint> points,
+) {
+  const latestKinds = {
+    VitalsMetricKind.spo2,
+    VitalsMetricKind.bloodPressure,
+    VitalsMetricKind.temperature,
+    VitalsMetricKind.glucose,
+  };
+  if (latestKinds.contains(kind) && points.isNotEmpty) {
+    final label = points.last.label;
+    final suffix = ' $unit';
+    return unit.isNotEmpty && label.endsWith(suffix)
+        ? label.substring(0, label.length - suffix.length)
+        : label;
+  }
+  return _currentValue(controller, kind);
 }
 
 String _currentValue(RingController controller, VitalsMetricKind kind) {
@@ -804,9 +857,10 @@ class _StressBandChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.vyana;
-    var values = points.map((p) => p.value).toList();
     // Keep the rhythm readable — show the most recent stretch.
-    if (values.length > 60) values = values.sublist(values.length - 60);
+    final recent =
+        points.length > 60 ? points.sublist(points.length - 60) : points;
+    final values = recent.map((p) => p.value).toList();
     const stressed = Color(0xFFD9975F);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -814,12 +868,36 @@ class _StressBandChart extends StatelessWidget {
         SizedBox(
           height: 88,
           width: double.infinity,
-          child: CustomPaint(
-            painter: _StressBandPainter(
-              values: values,
-              calm: t.green,
-              activated: t.gold,
-              stressed: stressed,
+          child: ChartScrubber(
+            count: values.length < 2 ? 0 : values.length,
+            color: t.text,
+            // Same placement as _StressBandPainter.
+            pointAt: (i, size) => Offset(
+              size.width / (values.length - 1) * i,
+              size.height * (1 - values[i].clamp(0.0, 100.0) / 100),
+            ),
+            labelFor: (i) => (
+              scrubDateLabel(recent[i].time, withTime: true),
+              '${stressZoneLabel(stressZoneForLevel((values[i] / 100).clamp(0.0, 1.0)))}'
+                  ' · ${values[i].round()}',
+            ),
+            onAsk: (i) => unawaited(askNovaAbout(
+              context,
+              novaChartQuestion(
+                what: 'Stress',
+                value: '${values[i].round()} '
+                    '(${stressZoneLabel(stressZoneForLevel((values[i] / 100).clamp(0.0, 1.0))).toLowerCase()})',
+                at: recent[i].time,
+                withTime: true,
+              ),
+            )),
+            child: CustomPaint(
+              painter: _StressBandPainter(
+                values: values,
+                calm: t.green,
+                activated: t.gold,
+                stressed: stressed,
+              ),
             ),
           ),
         ),
@@ -1022,9 +1100,8 @@ class _RetestButton extends StatelessWidget {
               ? 'Keep the ring on and still.'
               : controller.testStatus;
         } else if (showResult && success) {
-          title = 'New reading';
-          subtitle = '${outcome.value}${unit.isEmpty ? '' : ' $unit'} · '
-              '${outcome.clockLabel}';
+          title = 'New reading · ${outcome.value}${unit.isEmpty ? '' : ' $unit'}';
+          subtitle = 'Taken at ${outcome.clockLabel}';
         } else if (showResult) {
           // Bug 25 (2): a measurement that captured nothing used to read
           // "Saved at 09:31." — a success message with no number in it. If

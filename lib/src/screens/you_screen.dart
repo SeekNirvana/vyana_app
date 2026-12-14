@@ -114,12 +114,14 @@ Future<void> reconnectWithFeedback(
   }
   showVyanaSnackBar(
     host,
-    message: "Couldn't reach your ring. Keep it close and try again.",
+    message: "Couldn't reach your ring. Keep it close, on its charger with "
+        'the lights on, and try again.',
     success: false,
-    duration: const Duration(seconds: 6),
+    duration: const Duration(seconds: 8),
     action: SnackBarAction(
-      label: 'Ring screen',
-      onPressed: () => unawaited(openScanner(host, c)),
+      label: 'Show me',
+      onPressed: () =>
+          unawaited(showPairingWalkthrough(host, reconnecting: true)),
     ),
   );
 }
@@ -386,7 +388,7 @@ class YouScreen extends ConsumerWidget {
                 label: 'Notifications',
                 subtitle: 'Ring offline, low battery, vitals alerts',
                 trailing: Text(
-                  '${notify.onCount} OF 3 ON',
+                  '${notify.onCount} OF 4 ON',
                   style: VyanaType.mono10.copyWith(color: t.textMuted),
                 ),
                 onTap: () => openNotificationSettings(context),
@@ -445,7 +447,7 @@ class YouScreen extends ConsumerWidget {
                 label: 'Notifications',
                 subtitle: 'Ring offline, low battery, vitals alerts',
                 trailing: Text(
-                  '${notify.onCount} OF 3 ON',
+                  '${notify.onCount} OF 4 ON',
                   style: VyanaType.mono10.copyWith(color: t.textMuted),
                 ),
                 onTap: () => openNotificationSettings(context),
@@ -476,7 +478,8 @@ class YouScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         // ── Nova ──────────────────────────────────────────────────────────
-        const _YouHeading('Nova', 'Where she thinks, and how she sounds'),
+        // Item 136: the old line was cut off and didn't say what these are.
+        const _YouHeading('Nova', 'Model and voice'),
         SettingsGroup(
           rows: [
             // This row claimed "On-device model · nothing leaves the phone"
@@ -723,9 +726,24 @@ class YouScreen extends ConsumerWidget {
             // answer to the question this row was pretending to answer.
           ],
         ),
-        const _YouHeading('Vyana', 'About & privacy'),
+        const _YouHeading('Vyana', 'Help, about & privacy'),
         SettingsGroup(
           rows: [
+            // Item 143: the guide on the website, and the tour again.
+            SettingsRow(
+              icon: 'book',
+              iconColor: t.heading,
+              label: 'Help',
+              subtitle: 'How to use Vyana and your ring',
+              onTap: () => openHelpGuide(context),
+            ),
+            SettingsRow(
+              icon: 'repeat',
+              iconColor: t.heading,
+              label: 'Welcome tour',
+              subtitle: 'The intro screens again',
+              onTap: () => replayWelcomeTour(context),
+            ),
             SettingsRow(
               icon: 'info',
               iconColor: t.heading,

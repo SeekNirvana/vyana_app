@@ -145,6 +145,8 @@ String formatNovaData(NovaFacts f) {
     final parts = <String>[
       if (night.sleepSeconds != null) novaHoursMinutes(night.sleepSeconds!),
       if (night.sleepScore != null) 'score ${night.sleepScore}',
+      if ((night.fellAsleep, night.woke) case (final from?, final to?))
+        '${timeOfDayLabel(from)}–${timeOfDayLabel(to)}',
     ];
     final suffix = f.nightReason == MissingNightReason.recorded
         ? ''
@@ -157,13 +159,16 @@ String formatNovaData(NovaFacts f) {
     lines.add('last night: missing · ${f.nightReason.phrase} · $since');
   }
 
+  // Item 139: yesterday's sleep is the night before last. Labelled
+  // "yesterday", Nova (and people) read it as last night, so the night is
+  // named and yesterday keeps only its readiness.
   if (f.yesterday case final y?) {
-    final parts = <String>[
-      if (y.sleepSeconds != null) 'sleep ${novaHoursMinutes(y.sleepSeconds!)}',
+    final night = <String>[
+      if (y.sleepSeconds != null) novaHoursMinutes(y.sleepSeconds!),
       if (y.sleepScore != null) 'score ${y.sleepScore}',
-      if (y.readiness != null) 'readiness ${y.readiness}',
     ];
-    if (parts.isNotEmpty) lines.add('yesterday: ${parts.join(' · ')}');
+    if (night.isNotEmpty) lines.add('night before last: ${night.join(' · ')}');
+    if (y.readiness != null) lines.add('yesterday: readiness ${y.readiness}');
   }
 
   final todayParts = <String>[
@@ -248,6 +253,8 @@ NovaDay _dayFrom(RingHistory history, DateTime day) {
   return NovaDay(
     day: target,
     sleepSeconds: night?.breakdown.asleepSeconds,
+    fellAsleep: night?.windowStart,
+    woke: night?.windowEnd,
     sleepScore: usable ? night.score : null,
     readiness: readinessScoreFrom(
       sleepScore: usable ? night.score : null,

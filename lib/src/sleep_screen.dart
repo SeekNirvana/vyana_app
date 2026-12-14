@@ -705,7 +705,7 @@ class _SleepVitalSeriesChart extends StatelessWidget {
           style: TextStyle(color: t.text, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 8),
-        TimeSeriesChart(points: points),
+        TimeSeriesChart(points: points, askAbout: series.label),
       ],
     );
   }

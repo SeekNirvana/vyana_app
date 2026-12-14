@@ -320,11 +320,57 @@ class NovaPill extends ConsumerWidget {
   }
 }
 
-/// Opens Nova's chat as a pushed screen (Guides is no longer a tab).
-Future<void> openGuideChat(BuildContext context) {
-  return Navigator.of(
-    context,
-  ).push<void>(MaterialPageRoute(builder: (_) => const GuideChatScreen()));
+/// Opens Nova's chat as a pushed screen (Guides is no longer a tab), with
+/// [question] typed in when given.
+Future<void> openGuideChat(BuildContext context, {String? question}) {
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute(builder: (_) => GuideChatScreen(question: question)),
+  );
+}
+
+/// A chart's "Ask Nova": the chat with [question] typed in, or AI setup when
+/// Nova can't answer yet, as the Nova pill does.
+Future<void> askNovaAbout(BuildContext context, String question) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final ai = container.read(aiBackendProvider);
+  final ready = novaCanAnswer(
+    backend: ai.backend,
+    cloudReady: ai.cloudReady,
+    localReady: container.read(guideModelManagerProvider).modelReady,
+  );
+  return ready
+      ? openGuideChat(context, question: question)
+      : openAiSetup(context);
+}
+
+/// The question a chart's "Ask Nova" types in: the number itself, since
+/// Nova's day lookup doesn't carry every reading, and the day in a form her
+/// lookup finds.
+String novaChartQuestion({
+  required String what,
+  required String value,
+  required DateTime at,
+  bool withTime = false,
+  DateTime? now,
+}) {
+  final when = novaAskDay(at, now: now);
+  final time = withTime ? ' at ${timeOfDayLabel(at)}' : '';
+  // "is" only for a whole day still under way; a reading at a time is past.
+  final verb = when == 'today' && !withTime ? 'is' : 'was';
+  return 'My ${what.toLowerCase()} $verb $value$time $when. '
+      'What might explain it?';
+}
+
+/// How a question to Nova names [day]: "today", "yesterday" or "15 Dec".
+/// Never a weekday: her lookup reads one as the latest such day, which for a
+/// point older than a week is the wrong date.
+String novaAskDay(DateTime day, {DateTime? now}) {
+  final at = now ?? DateTime.now();
+  final today = DateTime(at.year, at.month, at.day);
+  final d = DateTime(day.year, day.month, day.day);
+  if (d == today) return 'today';
+  if (d == today.subtract(const Duration(days: 1))) return 'yesterday';
+  return 'on ${d.day} ${kShortMonths[d.month - 1]}';
 }
 
 // ── Ring status ─────────────────────────────────────────────────────────────
