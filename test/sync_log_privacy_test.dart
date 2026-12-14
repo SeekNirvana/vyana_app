@@ -40,4 +40,10 @@ void main() {
     expect(about, contains("label: 'Sync log'"));
     expect(about, contains('openHistory('));
   });
+
+  test('the sync log can be shared off the phone', () {
+    final about = File('lib/src/info_panels.dart').readAsStringSync();
+    expect(about, contains("label: 'Share log'"));
+    expect(about, contains("subject: 'Vyana sync log'"));
+  });
 }
