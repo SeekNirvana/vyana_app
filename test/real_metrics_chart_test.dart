@@ -59,4 +59,12 @@ void main() {
     expect(week, lessThan(month),
         reason: 'the range control is not changing the data');
   });
+
+  test('glucose from the real ring reaches the glucose chart', () {
+    final points = vitalHistoryPoints(history, VitalsMetricKind.glucose);
+    expect(points, isNotEmpty, reason: 'the ring reports glucose but the chart shows none');
+    for (final p in points) {
+      expect(p.value, inInclusiveRange(kGlucoseMin, kGlucoseMax)); // never a 0 "no contact" reading
+    }
+  });
 }
