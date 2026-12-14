@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vyana/main.dart';
+import 'package:vyana_sdk/vyana_sdk.dart' show SleepType;
 import 'package:vyana/src/services/nova_budget.dart';
 import 'package:vyana/src/theme/app_theme.dart';
 
@@ -151,5 +152,61 @@ void main() {
     await gesture.up();
     await tester.pump();
     expect(find.textContaining('Readiness'), findsNothing);
+  });
+
+  testWidgets('the night sleep chart reads the stage under your finger',
+      (tester) async {
+    final start = DateTime(2026, 6, 2);
+    int at(int hours) =>
+        start.add(Duration(hours: hours)).millisecondsSinceEpoch ~/ 1000;
+    final day = SleepDaySummary(
+      day: start,
+      windowStart: start,
+      windowEnd: start.add(const Duration(hours: 8)),
+      sections: const [],
+      sessions: const [],
+      breakdown: const SleepStageBreakdown(
+        deepSeconds: 7200,
+        lightSeconds: 21600,
+        remSeconds: 0,
+        awakeSeconds: 0,
+        segmentCount: 2,
+      ),
+      waveform: [
+        SleepWaveSegment(
+          startTimeStamp: at(0),
+          endTimeStamp: at(2),
+          sleepType: SleepType.deepSleep,
+          approximate: false,
+        ),
+        SleepWaveSegment(
+          startTimeStamp: at(2),
+          endTimeStamp: at(8),
+          sleepType: SleepType.lightSleep,
+          approximate: false,
+        ),
+      ],
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(width: 356, child: SleepWaveform(day: day, height: 184)),
+        ),
+      ),
+    ));
+
+    final chart = tester.getTopLeft(find.byType(ChartScrubber));
+    // Deep fills the first quarter of the plot, Light the rest.
+    final gesture = await tester.startGesture(chart + const Offset(80, 60));
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    expect(find.text('Deep · 2h 0m'), findsOneWidget);
+
+    await gesture.moveTo(chart + const Offset(240, 60));
+    await tester.pump();
+    expect(find.text('Light · 6h 0m'), findsOneWidget);
+
+    await gesture.up();
+    await tester.pump();
+    expect(find.text('Ask Nova'), findsOneWidget);
   });
 }

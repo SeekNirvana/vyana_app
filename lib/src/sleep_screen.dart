@@ -1197,7 +1197,44 @@ class SleepWaveform extends StatelessWidget {
               color: dark ? const Color(0xFF403542) : const Color(0xFFE1E7ED),
             ),
           ),
-          child: CustomPaint(painter: SleepWaveformPainter(day, dark: dark)),
+          child: Builder(
+            builder: (context) {
+              // Hold a block to read its stage, when and how long. Only blocks
+              // inside the night are drawn; that doesn't depend on the size.
+              final blocks = day.waveform
+                  .where((s) =>
+                      SleepWaveformPainter.segmentSpan(day, s, const Size(400, 184)) != null)
+                  .toList();
+              DateTime at(int seconds) =>
+                  DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+              return ChartScrubber(
+                count: blocks.length,
+                color: dark ? Colors.white : const Color(0xFF16232B),
+                pointAt: (i, size) {
+                  final span =
+                      SleepWaveformPainter.segmentSpan(day, blocks[i], size)!;
+                  return Offset((span.startX + span.endX) / 2, span.y);
+                },
+                labelFor: (i) => (
+                  '${timeOfDayLabel(at(blocks[i].startTimeStamp))}–'
+                      '${timeOfDayLabel(at(blocks[i].endTimeStamp))}',
+                  '${sleepStageLabel(blocks[i].sleepType)} · '
+                      '${durationText(blocks[i].durationSeconds)}',
+                ),
+                onAsk: (i) => unawaited(askNovaAbout(
+                  context,
+                  novaChartQuestion(
+                    what: 'Sleep stage',
+                    value: '${sleepStageLabel(blocks[i].sleepType).toLowerCase()} '
+                        'for ${durationText(blocks[i].durationSeconds)}',
+                    at: at(blocks[i].startTimeStamp),
+                    withTime: true,
+                  ),
+                )),
+                child: CustomPaint(painter: SleepWaveformPainter(day, dark: dark)),
+              );
+            },
+          ),
         ),
       ],
     );
@@ -1243,11 +1280,49 @@ class SleepWaveformPainter extends CustomPainter {
   final SleepDaySummary day;
   final bool dark;
 
+  static const double _left = 42;
+  static const double _top = 10;
+  static const double _bottom = 26;
+
+  /// Where a stage block is drawn: its x span and lane centre, or null when
+  /// it falls outside the night. Shared with the chart's finger reading.
+  static ({double startX, double endX, double y})? segmentSpan(
+    SleepDaySummary day,
+    SleepWaveSegment segment,
+    Size size,
+  ) {
+    final right = size.width - 8 < _left + 1 ? _left + 1 : size.width - 8;
+    final plotWidth = (right - _left).clamp(1.0, double.infinity).toDouble();
+    final laneHeight = (size.height - _top - _bottom) / 4;
+    final windowStart = day.windowStart.millisecondsSinceEpoch ~/ 1000;
+    final windowEnd = day.windowEnd.millisecondsSinceEpoch ~/ 1000;
+    final windowSeconds = day.windowEnd
+        .difference(day.windowStart)
+        .inSeconds
+        .clamp(1, 86400)
+        .toDouble();
+    final start = segment.startTimeStamp.clamp(windowStart, windowEnd);
+    final end = segment.endTimeStamp.clamp(windowStart, windowEnd);
+    if (end <= start) return null;
+    double x(int t) =>
+        (_left + (t - windowStart) / windowSeconds * plotWidth)
+            .clamp(_left, right)
+            .toDouble();
+    final startX = x(start);
+    final endX = x(end);
+    if (endX <= startX) return null;
+    return (
+      startX: startX,
+      endX: endX,
+      y: _top + laneHeight * sleepStageLane(segment.sleepType) + laneHeight / 2,
+    );
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
-    const left = 42.0;
-    const top = 10.0;
-    const bottom = 26.0;
+    const left = _left;
+    const top = _top;
+    const bottom = _bottom;
     final right = size.width - 8 < left + 1 ? left + 1 : size.width - 8;
     final plotWidth = (right - left).clamp(1.0, double.infinity).toDouble();
     final plotHeight = size.height - top - bottom;
@@ -1357,27 +1432,9 @@ class SleepWaveformPainter extends CustomPainter {
     Offset? lastPoint;
 
     for (final segment in day.waveform) {
-      final clampedStart = segment.startTimeStamp
-          .clamp(
-            windowStart.toInt(),
-            day.windowEnd.millisecondsSinceEpoch ~/ 1000,
-          )
-          .toDouble();
-      final clampedEnd = segment.endTimeStamp
-          .clamp(
-            windowStart.toInt(),
-            day.windowEnd.millisecondsSinceEpoch ~/ 1000,
-          )
-          .toDouble();
-      if (clampedEnd <= clampedStart) continue;
-      final rawStartX =
-          left + ((clampedStart - windowStart) / windowSeconds) * plotWidth;
-      final rawEndX =
-          left + ((clampedEnd - windowStart) / windowSeconds) * plotWidth;
-      final startX = rawStartX.clamp(left, right).toDouble();
-      final endX = rawEndX.clamp(left, right).toDouble();
-      if (endX <= startX) continue;
-      final y = _stageY(segment.sleepType, top, laneHeight);
+      final span = segmentSpan(day, segment, size);
+      if (span == null) continue;
+      final (:startX, :endX, :y) = span;
       final segmentPaint = Paint()
         ..color = sleepStageColor(
           segment.sleepType,
@@ -1453,10 +1510,6 @@ class SleepWaveformPainter extends CustomPainter {
         canvas.drawCircle(dot.offset, radius, dotStroke);
       }
     }
-  }
-
-  double _stageY(int type, double top, double laneHeight) {
-    return top + laneHeight * sleepStageLane(type) + laneHeight / 2;
   }
 
   void _paintText(Canvas canvas, String text, Offset offset, TextStyle style) {
