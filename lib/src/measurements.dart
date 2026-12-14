@@ -1010,9 +1010,13 @@ String _ecgWaveformEmptyText(EcgSessionSnapshot session) {
 }
 
 class TimeSeriesChart extends StatelessWidget {
-  const TimeSeriesChart({required this.points, super.key});
+  const TimeSeriesChart({required this.points, this.askAbout, super.key});
 
   final List<MeasurementSeriesPoint> points;
+
+  /// What the chart measures ("Heart rate"), for its "Ask Nova". Without it
+  /// the label has no button.
+  final String? askAbout;
 
   @override
   Widget build(BuildContext context) {
@@ -1030,6 +1034,47 @@ class TimeSeriesChart extends StatelessWidget {
         color: context.vyana.card,
         border: Border.all(color: context.vyana.border),
       ),
+      child: _scrubbable(context),
+    );
+  }
+
+  /// Same placement as [TimeSeriesPainter]: time along, value up.
+  Widget _scrubbable(BuildContext context) {
+    final sorted = [...points]..sort((a, b) => a.time.compareTo(b.time));
+    final lo = sorted.map((p) => p.value).reduce(math.min);
+    final hi = sorted.map((p) => p.value).reduce(math.max);
+    final span = (hi - lo).abs() < 0.01 ? 1.0 : hi - lo;
+    final start = sorted.first.time.millisecondsSinceEpoch;
+    final end = sorted.last.time.millisecondsSinceEpoch;
+    final timeSpan = end == start ? 1 : end - start;
+    return ChartScrubber(
+      count: sorted.length,
+      color: const Color(0xFF00A86B),
+      pointAt: (i, size) {
+        const left = 42.0, top = 12.0, bottom = 24.0;
+        final width = (size.width - 8 - left).clamp(1.0, double.infinity);
+        final height = size.height - top - bottom;
+        return Offset(
+          left +
+              (sorted[i].time.millisecondsSinceEpoch - start) / timeSpan * width,
+          top + (1 - (sorted[i].value - lo) / span) * height,
+        );
+      },
+      labelFor: (i) => (
+        scrubDateLabel(sorted[i].time, withTime: true),
+        sorted[i].label,
+      ),
+      onAsk: askAbout == null
+          ? null
+          : (i) => unawaited(askNovaAbout(
+                context,
+                novaChartQuestion(
+                  what: askAbout!,
+                  value: sorted[i].label,
+                  at: sorted[i].time,
+                  withTime: true,
+                ),
+              )),
       child: CustomPaint(painter: TimeSeriesPainter(points)),
     );
   }

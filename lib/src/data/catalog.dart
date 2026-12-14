@@ -138,6 +138,41 @@ const Set<String> kOpenEndedWellnessIds = {
   'saunaSwim',
 };
 
+/// Item 142: the sauna practices run with the ring off. Vyana keeps a
+/// running clock and nothing else: no ring sport mode, no heart rate, no
+/// timer. A ring worn in a sauna gets too hot, and its readings mean little.
+const Set<String> kRingOffPracticeIds = {'sauna', 'saunaCold', 'saunaSwim'};
+
+bool isRingOffPractice(Activity? a) =>
+    a != null && kRingOffPracticeIds.contains(a.id);
+
+/// Shown at every start of a ring-off practice, and its first step.
+const String kRingOffCard =
+    'Take your ring off now and keep it outside the sauna. Vyana only '
+    'records when you start and finish: a running clock, no heart rate or '
+    "other readings while the ring is off. Put it back on when you're done.";
+
+/// Item 142: the card shown at every start of a heat or cold practice: the
+/// ring-off advice for the sauna ones, then the safety line. Null otherwise.
+String? heatColdStartCard(Activity a) {
+  final safety = heatColdSafetyFor(a);
+  if (safety == null) return null;
+  return isRingOffPractice(a) ? '$kRingOffCard\n\n$safety' : safety;
+}
+
+/// Item 142: the safety line for the four heat and cold practices, or null.
+String? heatColdSafetyFor(Activity a) {
+  if (!kOpenEndedWellnessIds.contains(a.id)) return null;
+  const base = 'Heat and cold put real strain on the body. Drink water before '
+      "and after. If you have a health condition or aren't sure, check with "
+      'your doctor first. Listen to your body and stop if you feel unwell.';
+  return switch (a.id) {
+    'coldPlunge' || 'saunaCold' => '$base Never plunge alone.',
+    'saunaSwim' => '$base Never swim alone.',
+    _ => base,
+  };
+}
+
 /// "How it works" steps for the session the user is actually about to run.
 ///
 /// [Activity.how] describes one way of practising, but three choices change
@@ -151,6 +186,12 @@ List<String> howStepsFor(
   bool onMyOwn = false,
   bool hasTarget = false,
 }) {
+  // Item 142: the start card's text leads, the safety line under it.
+  if (heatColdSafetyFor(a) case final safety?) {
+    return isRingOffPractice(a)
+        ? [a.how.first, safety, ...a.how.skip(1)]
+        : [safety, ...a.how];
+  }
   List<String> steps;
   if (a.id == kGymActivityId) {
     steps = gymTracksSets
@@ -872,15 +913,15 @@ const kActivities = <Activity>[
   Activity(
     id: 'sauna', cat: 'wellness', name: 'Sauna', ring: 'realTimeMonitoring',
     kind: 'recovery', gps: false, icon: 'flame', accent: 'temp', dur: 18, guidance: 'structured',
-    blurb: 'Heat exposure with an HR and temperature watch, plus a safety timer.',
-    track: ['HR & temp trend', 'Safety timer', 'Before/after vitals'],
-    coaching: 'Safety timer and HR-warning stop prompt.',
+    blurb: 'Heat with your ring off. Vyana keeps the time from start to '
+        'finish.',
+    track: ['Total time', 'Before/after readings, if you take them'],
+    coaching: 'A running clock only. Go by how you feel.',
     how: [
-      'Take a baseline reading before you enter.',
+      kRingOffCard,
       'Tap Begin as you sit down in the heat.',
-      'Vyana watches HR and temperature and runs a safety timer.',
-      'If your heart rate climbs too high, it prompts you to step out.',
-      'Read again after to see how you recovered.',
+      "Tap End when you come out. There's no time limit: go by how you feel.",
+      'Ring back on? Take a reading to see how you recovered.',
     ],
   ),
   Activity(
@@ -901,16 +942,15 @@ const kActivities = <Activity>[
     ring: 'realTimeMonitoring',
     kind: 'recovery', gps: false, icon: 'flame', accent: 'temp', dur: 30,
     guidance: 'none',
-    blurb: 'Heat and cold in one session, with the HR swing through every '
-        'round.',
-    track: ['HR through each round', 'Total time', 'Before/after vitals'],
-    coaching: 'HR-too-high prompt only; no timer.',
+    blurb: 'Heat and cold in one session, with your ring off. Vyana keeps '
+        'the total time.',
+    track: ['Total time', 'Before/after readings, if you take them'],
+    coaching: 'A running clock only. Go by how you feel.',
     how: [
-      'Take a baseline reading before you start.',
-      'Tap Start once — rounds need no taps in between.',
-      'Vyana follows your heart rate through the heat and the cold.',
-      'If your heart rate climbs too high, it prompts you to step out.',
-      'Tap End when you are finished, however many rounds that took.',
+      kRingOffCard,
+      'Tap Start once. Rounds need no taps in between.',
+      "Tap End when you're finished, however many rounds that took.",
+      'Ring back on? Take a reading to see how you recovered.',
     ],
   ),
   Activity(
@@ -918,15 +958,15 @@ const kActivities = <Activity>[
     ring: 'realTimeMonitoring',
     kind: 'recovery', gps: false, icon: 'flame', accent: 'temp', dur: 30,
     guidance: 'none',
-    blurb: 'Sauna rounds with a swim between, tracked as one session.',
-    track: ['HR through each round', 'Total time', 'Before/after vitals'],
-    coaching: 'HR-too-high prompt only; no timer.',
+    blurb: 'Sauna rounds with a swim between, with your ring off. Vyana '
+        'keeps the total time.',
+    track: ['Total time', 'Before/after readings, if you take them'],
+    coaching: 'A running clock only. Go by how you feel.',
     how: [
-      'Take a baseline reading before you start.',
-      'Tap Start once — rounds need no taps in between.',
-      'Vyana follows your heart rate through the heat and the water.',
-      'If your heart rate climbs too high, it prompts you to step out.',
-      'Tap End when you are finished.',
+      kRingOffCard,
+      'Tap Start once. Rounds need no taps in between.',
+      "Tap End when you're finished, however many rounds that took.",
+      'Ring back on? Take a reading to see how you recovered.',
     ],
   ),
   Activity(

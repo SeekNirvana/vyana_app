@@ -52,6 +52,9 @@ class SessionController extends ChangeNotifier {
   int _sampleCount = 0;
   int? _heartRate;
   final List<int> _hrSeries = [];
+  // Item 137: every reading of the session, for the report. _hrSeries keeps
+  // only the last 240 (4 minutes), for the live graph.
+  final List<int> _hrAll = [];
   Map<String, dynamic>? _lastSummary;
   Timer? _ticker;
   bool _disposed = false;
@@ -306,6 +309,9 @@ class SessionController extends ChangeNotifier {
   int get sampleCount => _sampleCount;
   int? get heartRate => _heartRate;
   List<int> get hrSeries => List.unmodifiable(_hrSeries);
+
+  /// The person's age for heart-rate zones (item 137); null when not set.
+  int? get userAge => _ref.read(userProfileProvider).valueOrNull?.age;
   Map<String, dynamic>? get lastSummary => _lastSummary;
 
   List<({double lat, double lng})> get route => List.unmodifiable(_route);
@@ -392,6 +398,7 @@ class SessionController extends ChangeNotifier {
     _sampleCount = 0;
     _heartRate = null;
     _hrSeries.clear();
+    _hrAll.clear();
     _lastSummary = null;
     _route.clear();
     _distanceMeters = 0;
@@ -428,7 +435,8 @@ class SessionController extends ChangeNotifier {
       });
     }
 
-    if (ring.isConnected) {
+    // Item 142: a ring-off practice never puts the ring in sport mode.
+    if (ring.isConnected && !isRingOffPractice(activity)) {
       unawaited(ring.repo.startSport(sportType));
       unawaited(ring.repo.setRealtimeData(true));
     }
@@ -539,10 +547,14 @@ class SessionController extends ChangeNotifier {
       final delta = steps - _startSteps!;
       if (delta >= 0) _sessionSteps = delta;
     }
-    if (v.heartRate != null) {
+    // Item 142: with the ring off, the last reading it gave is not this
+    // session's; a ring-off practice records the clock and nothing else.
+    final ringOff = isRingOffPractice(_activity);
+    if (v.heartRate != null && !ringOff) {
       _heartRate = v.heartRate;
       _hrSeries.add(v.heartRate!);
       if (_hrSeries.length > 240) _hrSeries.removeAt(0);
+      _hrAll.add(v.heartRate!);
     }
     _sampleCount++;
 
@@ -559,7 +571,7 @@ class SessionController extends ChangeNotifier {
     _checkForgottenSession();
 
     final id = _sessionId;
-    if (id != null) {
+    if (id != null && !ringOff) {
       unawaited(_db.addSample(
         sessionId: id,
         timestamp: DateTime.now(),
@@ -624,14 +636,14 @@ class SessionController extends ChangeNotifier {
     }
     if (_heartRate != null) {
       parts.add('Heart rate $_heartRate.');
-      final zone = hrZoneIndex(_heartRate);
+      final zone = hrZoneIndex(_heartRate, age: userAge);
       if (zone >= 0) parts.add('Zone ${zone + 1}.');
     }
     if (isGps) {
       parts.add('Elevation gain ${_elevationGain.round()} metres.');
     } else {
       // Indoor and strength sessions get a short zone-matched encouragement.
-      final zone = hrZoneIndex(_heartRate);
+      final zone = hrZoneIndex(_heartRate, age: userAge);
       parts.add(zone >= 3
           ? 'Working hard — stay smooth.'
           : zone >= 2
@@ -739,12 +751,15 @@ class SessionController extends ChangeNotifier {
 
     final existing = await _db.samplesFor(row.id);
     _sampleCount = existing.length;
-    _hrSeries
+    _hrAll
       ..clear()
       ..addAll([
         for (final sample in existing)
           if (sample.heartRate != null) sample.heartRate!,
       ]);
+    _hrSeries
+      ..clear()
+      ..addAll(_hrAll);
     if (_hrSeries.length > 240) {
       _hrSeries.removeRange(0, _hrSeries.length - 240);
     }
@@ -776,7 +791,7 @@ class SessionController extends ChangeNotifier {
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     _notify();
 
-    if (ring.isConnected) {
+    if (ring.isConnected && !isRingOffPractice(activity)) {
       unawaited(ring.repo.startSport(sportTypeCodeForRing(activity.ring)));
       unawaited(ring.repo.setRealtimeData(true));
     }
@@ -802,17 +817,7 @@ class SessionController extends ChangeNotifier {
       for (final s in samples)
         if (s.heartRate != null) s.heartRate!,
     ];
-    int? avg, mx, mn;
-    final zones = List<int>.filled(5, 0);
-    if (hrs.isNotEmpty) {
-      avg = (hrs.reduce((a, b) => a + b) / hrs.length).round();
-      mx = hrs.reduce(math.max);
-      mn = hrs.reduce(math.min);
-      for (final hr in hrs) {
-        final z = hrZoneIndex(hr);
-        if (z >= 0) zones[z]++;
-      }
-    }
+    final hr = hrSessionStats(hrs, age: userAge);
     var distance = 0.0;
     for (var i = 1; i < route.length; i++) {
       distance += Geolocator.distanceBetween(
@@ -829,11 +834,11 @@ class SessionController extends ChangeNotifier {
       'kind': activity?.kind,
       'durationSec': endedAt.difference(row.startedAt).inSeconds,
       'samples': samples.length,
-      'avgHr': avg,
-      'maxHr': mx,
-      'minHr': mn,
-      'zones': zones,
-      'recovery': mx != null && hrs.isNotEmpty ? mx - hrs.last : null,
+      'avgHr': hr.avg,
+      'maxHr': hr.max,
+      'minHr': hr.min,
+      'zones': hr.zones,
+      'recovery': hr.recovery,
       'distanceMeters': distance.round(),
       'elevationGain': 0,
       'recovered': true,
@@ -857,7 +862,7 @@ class SessionController extends ChangeNotifier {
     _paused = true;
     _pausedAt = DateTime.now();
     final a = _activity;
-    if (a != null && _ring.isConnected) {
+    if (a != null && _ring.isConnected && !isRingOffPractice(a)) {
       await _ring.repo.pauseSport(sportTypeCodeForRing(a.ring));
     }
     _notify();
@@ -872,7 +877,7 @@ class SessionController extends ChangeNotifier {
       _pausedAt = null;
     }
     final a = _activity;
-    if (a != null && _ring.isConnected) {
+    if (a != null && _ring.isConnected && !isRingOffPractice(a)) {
       await _ring.repo.resumeSport(sportTypeCodeForRing(a.ring));
     }
     _notify();
@@ -892,7 +897,7 @@ class SessionController extends ChangeNotifier {
 
     final ring = _ring;
     final a = _activity;
-    if (a != null && ring.isConnected) {
+    if (a != null && ring.isConnected && !isRingOffPractice(a)) {
       await ring.repo.stopSport(sportTypeCodeForRing(a.ring));
       await ring.repo.setRealtimeData(false);
     }
@@ -933,6 +938,7 @@ class SessionController extends ChangeNotifier {
     _sessionSteps = null;
     _startSteps = null;
     _hrSeries.clear();
+    _hrAll.clear();
     _route.clear();
     _notify();
   }
@@ -990,31 +996,18 @@ class SessionController extends ChangeNotifier {
   }
 
   Map<String, dynamic> _computeSummary() {
-    int? avg, mx, mn;
-    final zones = List<int>.filled(5, 0);
-    if (_hrSeries.isNotEmpty) {
-      avg = (_hrSeries.reduce((a, b) => a + b) / _hrSeries.length).round();
-      mx = _hrSeries.reduce((a, b) => a > b ? a : b);
-      mn = _hrSeries.reduce((a, b) => a < b ? a : b);
-      for (final hr in _hrSeries) {
-        final z = hrZoneIndex(hr);
-        if (z >= 0) zones[z]++;
-      }
-    }
-    // HR recovery: drop from peak to the final reading.
-    final recovery =
-        (mx != null && _hrSeries.isNotEmpty) ? (mx - _hrSeries.last) : null;
+    final hr = hrSessionStats(_hrAll, age: userAge);
     return {
       'activity': _activity?.id,
       'category': _activity?.cat,
       'kind': _activity?.kind,
       'durationSec': _elapsed.inSeconds,
       'samples': _sampleCount,
-      'avgHr': avg,
-      'maxHr': mx,
-      'minHr': mn,
-      'zones': zones,
-      'recovery': recovery,
+      'avgHr': hr.avg,
+      'maxHr': hr.max,
+      'minHr': hr.min,
+      'zones': hr.zones,
+      'recovery': hr.recovery,
       'distanceMeters': _distanceMeters.round(),
       'elevationGain': _elevationGain.round(),
       if (_sessionSteps != null) 'steps': _sessionSteps,
@@ -1052,6 +1045,7 @@ class SessionController extends ChangeNotifier {
     _sampleCount = 0;
     _heartRate = null;
     _hrSeries.clear();
+    _hrAll.clear();
     _notify();
   }
 
@@ -1067,6 +1061,28 @@ class SessionController extends ChangeNotifier {
     _cueClearTimer?.cancel();
     super.dispose();
   }
+}
+
+/// Average, max, min, seconds per zone and recovery (peak to the last
+/// reading) over every reading of a session (item 137).
+({int? avg, int? max, int? min, List<int> zones, int? recovery})
+    hrSessionStats(List<int> hrs, {int? age}) {
+  final zones = List<int>.filled(5, 0);
+  if (hrs.isEmpty) {
+    return (avg: null, max: null, min: null, zones: zones, recovery: null);
+  }
+  for (final hr in hrs) {
+    final z = hrZoneIndex(hr, age: age);
+    if (z >= 0) zones[z]++;
+  }
+  final max = hrs.reduce(math.max);
+  return (
+    avg: (hrs.reduce((a, b) => a + b) / hrs.length).round(),
+    max: max,
+    min: hrs.reduce(math.min),
+    zones: zones,
+    recovery: max - hrs.last,
+  );
 }
 
 final sessionControllerProvider =

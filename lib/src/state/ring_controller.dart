@@ -151,7 +151,15 @@ class RingController extends ChangeNotifier {
   /// measurements/ECG are serialized behind it.
   bool _sessionActive = false;
   bool get sessionActive => _sessionActive;
-  void setSessionActive(bool value) => _sessionActive = value;
+
+  /// Item 141: when the last practice ended, so the sitting-still nudge
+  /// holds off for half an hour after one.
+  DateTime? _sessionEndedAt;
+  DateTime? get sessionEndedAt => _sessionEndedAt;
+  void setSessionActive(bool value) {
+    if (_sessionActive && !value) _sessionEndedAt = DateTime.now();
+    _sessionActive = value;
+  }
 
   /// While set, every native ring event is also forwarded here so the active
   /// session can persist raw frames.
@@ -967,9 +975,15 @@ class RingController extends ChangeNotifier {
     final ecgUpdate = _EcgEventUpdate.fromMap(map);
     var shouldStopEcgAfterEvent = false;
     var shouldReadEcgAfterEvent = false;
+    // Item 144 (2): a zero or implausible value never ends a measurement. With
+    // a known type, only a plausible reading of that type does (or the ring's
+    // own completed/failed state below, or the timeout).
+    final measuringType = _activeMeasureType;
     final hasMeasurementValue = _activeMeasurementLabel != null &&
         !ecgIsActive &&
-        containsLiveMeasurementValue(map);
+        (measuringType != null
+            ? capturedReadingFrom(map, measuringType) != null
+            : containsLiveMeasurementValue(map));
     final shouldFinishMeasurement = !ecgIsActive &&
         ((measureState != null && measureState != 3) || hasMeasurementValue);
     final measurementMessage = ecgIsActive

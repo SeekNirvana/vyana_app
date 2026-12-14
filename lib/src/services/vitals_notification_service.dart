@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:ui' show DartPluginRegistrant;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -29,8 +33,37 @@ const Color kNotificationAccent = Color(0xFFE3A448);
 /// ring does. The weekly plan reminder (4307) is not one of them.
 const List<int> kRingAlertNotificationIds = [4301, 4302, 4303, 4306];
 
+// ── Item 141: the sitting-still nudge's answers ───────────────────────────
+const String kSitStillQuietFromKey = 'vyana.nudge.sit_still.quiet_from';
+const String kSitStillPayload = 'sitStill';
+const String kSitStillCategory = 'sitStill';
+const String kSitStillGuideAction = 'guide';
+
+/// Any answer starts two quiet hours.
+Future<void> markSitStillAnswered() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(
+        kSitStillQuietFromKey, DateTime.now().millisecondsSinceEpoch);
+  } on Object catch (error) {
+    debugPrint('[VitalsNotificationService] answer not saved: $error');
+  }
+}
+
+/// Taking a break and Not now are answered without opening the app, so the
+/// OS runs this in a background isolate.
+@pragma('vm:entry-point')
+void sitStillResponseInBackground(NotificationResponse response) {
+  if (response.payload != kSitStillPayload) return;
+  DartPluginRegistrant.ensureInitialized();
+  unawaited(markSitStillAnswered());
+}
+
 class VitalsNotificationService {
   VitalsNotificationService._();
+
+  /// Item 141: what "Guide me", or a tap on the nudge, opens. Set by the app.
+  void Function()? onSitStillGuide;
 
   static final VitalsNotificationService instance =
       VitalsNotificationService._();
@@ -67,13 +100,30 @@ class VitalsNotificationService {
       // white blob. ic_notification is the same mark drawn as a
       // white-on-transparent silhouette, which is what that mask wants.
       const android = AndroidInitializationSettings(kNotificationIcon);
-      const darwin = DarwinInitializationSettings(
+      final darwin = DarwinInitializationSettings(
         requestAlertPermission: false,
         requestBadgePermission: false,
         requestSoundPermission: false,
+        notificationCategories: [
+          DarwinNotificationCategory(
+            kSitStillCategory,
+            actions: [
+              DarwinNotificationAction.plain('break', 'Taking a break'),
+              DarwinNotificationAction.plain(
+                kSitStillGuideAction,
+                'Guide me',
+                options: {DarwinNotificationActionOption.foreground},
+              ),
+              DarwinNotificationAction.plain('later', 'Not now'),
+            ],
+          ),
+        ],
       );
       await _plugin.initialize(
-        const InitializationSettings(android: android, iOS: darwin),
+        InitializationSettings(android: android, iOS: darwin),
+        onDidReceiveNotificationResponse: _onResponse,
+        onDidReceiveBackgroundNotificationResponse:
+            sitStillResponseInBackground,
       );
       await _plugin
           .resolvePlatformSpecificImplementation<
@@ -89,6 +139,68 @@ class VitalsNotificationService {
       _ready = true;
     } on Object catch (error) {
       debugPrint('[VitalsNotificationService] init failed: $error');
+    }
+  }
+
+  void _onResponse(NotificationResponse response) {
+    if (response.payload != kSitStillPayload) return;
+    unawaited(markSitStillAnswered());
+    if (response.actionId == null ||
+        response.actionId == kSitStillGuideAction) {
+      onSitStillGuide?.call();
+    }
+  }
+
+  /// Whether the app was opened by tapping the nudge or its "Guide me".
+  Future<bool> launchedForSitStillGuide() async {
+    try {
+      final details = await _plugin.getNotificationAppLaunchDetails();
+      final r = details?.notificationResponse;
+      if (details?.didNotificationLaunchApp != true ||
+          r?.payload != kSitStillPayload) {
+        return false;
+      }
+      unawaited(markSitStillAnswered());
+      return r!.actionId == null || r.actionId == kSitStillGuideAction;
+    } on Object catch (_) {
+      return false;
+    }
+  }
+
+  /// Item 141: "Looks like you've been sitting still for 2 hours".
+  Future<void> showSitStillNudge() async {
+    await ensureInitialized();
+    if (!_ready) return;
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId,
+        _channelName,
+        channelDescription: _channelDescription,
+        visibility: NotificationVisibility.private,
+        icon: kNotificationIconName,
+        color: kNotificationAccent,
+        importance: Importance.high,
+        priority: Priority.high,
+        actions: const [
+          AndroidNotificationAction('break', 'Taking a break'),
+          AndroidNotificationAction(kSitStillGuideAction, 'Guide me',
+              showsUserInterface: true),
+          AndroidNotificationAction('later', 'Not now'),
+        ],
+      ),
+      iOS: const DarwinNotificationDetails(
+          categoryIdentifier: kSitStillCategory),
+    );
+    try {
+      await _plugin.show(
+        4308,
+        "Looks like you've been sitting still for 2 hours",
+        'Time for a break?',
+        details,
+        payload: kSitStillPayload,
+      );
+    } on Object catch (error) {
+      debugPrint('[VitalsNotificationService] nudge failed: $error');
     }
   }
 

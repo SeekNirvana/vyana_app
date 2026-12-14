@@ -84,12 +84,22 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     _vitals = widget.vitals;
     if (_pairedRing == null) {
       unawaited(_scan());
+      unawaited(_showWalkthroughOnce());
     } else {
       _status = _connected
           ? 'Connected to ${_pairedRing!.displayName}'
           : 'Paired with ${_pairedRing!.displayName}';
       _scanHint = 'Unpair this PRANA ring before scanning for another one.';
     }
+  }
+
+  /// The first time someone pairs, show how before they wonder why nothing
+  /// was found: Help says to pair with the ring on its charger, lights on.
+  Future<void> _showWalkthroughOnce() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || (prefs.getBool(kPairingWalkthroughSeenKey) ?? false)) return;
+    await prefs.setBool(kPairingWalkthroughSeenKey, true);
+    if (mounted) await showPairingWalkthrough(context);
   }
 
   Future<void> _scan() async {
@@ -270,12 +280,15 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     if (!connected) {
       showVyanaSnackBar(
         context,
-        message: "Couldn't reach your ring. Keep it close and try again.",
+        message: "Couldn't reach your ring. Keep it close, on its charger "
+            'with the lights on, and try again.',
         success: false,
-        duration: const Duration(seconds: 6),
+        duration: const Duration(seconds: 8),
+        // Reconnect is still on the ring card; the snack bar shows how.
         action: SnackBarAction(
-          label: 'Retry',
-          onPressed: () => unawaited(_reconnectPaired()),
+          label: 'Show me',
+          onPressed: () => unawaited(
+              showPairingWalkthrough(context, reconnecting: true)),
         ),
       );
     }
@@ -492,6 +505,17 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
                         ),
                       ],
                     ),
+                  ),
+                  // Always here: a paired ring that won't reconnect needs the
+                  // same charger-and-lights check as a new one.
+                  BorderedPill(
+                    label: _pairedRing == null ? 'How to pair' : 'Connection help',
+                    icon: 'info',
+                    color: t.green,
+                    onTap: () => unawaited(showPairingWalkthrough(
+                      context,
+                      reconnecting: _pairedRing != null,
+                    )),
                   ),
                 ],
               ),

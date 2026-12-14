@@ -1298,6 +1298,19 @@ class _ActivityDetailScreenState extends ConsumerState<ActivityDetailScreen> {
     }
     // If the same practice is already running, jump back into it.
     if (!controller.active) {
+      // Item 142: every start of a heat or cold practice shows its card.
+      if (heatColdStartCard(widget.activity) case final card?) {
+        await showVyanaConfirmDialog<bool>(
+          context: context,
+          title: isRingOffPractice(widget.activity)
+              ? 'Ring off for this one'
+              : 'Before you plunge',
+          message: card,
+          confirmLabel: 'OK',
+          cancelLabel: null,
+        );
+        if (!context.mounted) return;
+      }
       // Item 98: the first practice with voice cues asks, once, whether to
       // download Nova's voice. Answering either way starts the practice.
       await maybeOfferNovaVoiceForCues(context, ref);

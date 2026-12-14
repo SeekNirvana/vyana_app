@@ -7,7 +7,10 @@ part of '../../main.dart';
 /// Nova's chat as a pushed route — Guides is no longer a tab; the Nova pill
 /// above every tab's nav opens this.
 class GuideChatScreen extends StatelessWidget {
-  const GuideChatScreen({super.key});
+  const GuideChatScreen({super.key, this.question});
+
+  /// Typed into the box, not sent: the person can edit it first.
+  final String? question;
 
   @override
   Widget build(BuildContext context) {
@@ -15,24 +18,29 @@ class GuideChatScreen extends StatelessWidget {
     return Scaffold(
       body: DecoratedBox(
         decoration: BoxDecoration(gradient: t.bgGradient),
-        child: const SafeArea(child: GuidesScreen(pushed: true)),
+        child: SafeArea(
+          child: GuidesScreen(pushed: true, question: question),
+        ),
       ),
     );
   }
 }
 
 class GuidesScreen extends ConsumerStatefulWidget {
-  const GuidesScreen({super.key, this.pushed = false});
+  const GuidesScreen({super.key, this.pushed = false, this.question});
 
   /// When pushed (rather than hosted as a tab) the app bar leads with back.
   final bool pushed;
+
+  /// Starts in the message box, e.g. from a chart's "Ask Nova".
+  final String? question;
 
   @override
   ConsumerState<GuidesScreen> createState() => _GuidesScreenState();
 }
 
 class _GuidesScreenState extends ConsumerState<GuidesScreen> {
-  final _input = TextEditingController();
+  late final _input = TextEditingController(text: widget.question);
   final _scroll = ScrollController();
   bool _sending = false;
 
@@ -131,8 +139,6 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
 
     try {
       if (manager.streamingEnabled) {
-        var spokenUpTo = 0;
-        final sentenceEnd = RegExp(r'[.!?]\s+');
         await for (final partial
             in runtime.streamResponse(
           guide: kind,
@@ -142,27 +148,22 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
         )) {
           if (!mounted) return;
           history.updateReply(replyIndex, partial);
-          if (aloud()) {
-            final unspoken = partial.substring(spokenUpTo);
-            final matches = sentenceEnd.allMatches(unspoken);
-            if (matches.isNotEmpty) {
-              final speakable = stripGuideMarkdown(
-                unspoken.substring(0, matches.last.end).trim(),
-              );
-              if (speakable.isNotEmpty) {
-                spokenUpTo += matches.last.end;
-                voice.queueSpeak(speakable);
-              }
-            }
-          }
           _scrollToEnd();
         }
+        // Item 134: speak only once the whole reply is written. Generating
+        // a sentence's audio blocks for a second or two, which ended the
+        // stream early when it ran while the reply was still coming in.
         if (aloud()) {
-          final remaining = stripGuideMarkdown(
-            history.messages[replyIndex].text.substring(spokenUpTo).trim(),
-          );
-          if (remaining.isNotEmpty) voice.queueSpeak(remaining);
+          final reply = history.messages[replyIndex].text.trim();
+          if (reply.isNotEmpty && !RegExp(r'[.!?…)"”]$').hasMatch(reply)) {
+            debugPrint('[Nova] reply ended mid-sentence with the voice on: '
+                '…${reply.substring(reply.length > 40 ? reply.length - 40 : 0)}');
+          }
+          for (final sentence in splitSpokenSentences(reply)) {
+            voice.queueSpeak(stripGuideMarkdown(sentence));
+          }
         }
+        if (runtime.madeRoomForLastReply) history.noteMadeRoom(replyIndex);
       } else {
         final reply = await runtime.generateResponse(
           guide: kind,
@@ -172,6 +173,7 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
         );
         if (!mounted) return;
         history.updateReply(replyIndex, reply);
+        if (runtime.madeRoomForLastReply) history.noteMadeRoom(replyIndex);
         if (aloud() && reply.trim().isNotEmpty) {
           unawaited(voice.speak(stripGuideMarkdown(reply)));
         }
@@ -375,6 +377,7 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
   Widget _buildChat(
       GuidePersona guide, Color ac, List<GuideMessage> messages) {
     final showQuickPrompts = messages.length <= 1 && !_sending;
+    final forgetNoticeAt = ref.watch(chatHistoryProvider).forgetNoticeIndex;
     final quickPrompts = guideDefinitionFor(guide).quickPrompts;
     return ListView.builder(
       controller: _scroll,
@@ -391,12 +394,17 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
         final m = messages[i];
         final pending = !m.fromUser && m.text.isEmpty;
         final canRetry = m.cutOff && i == messages.length - 1 && !_sending;
-        return _Bubble(
+        final bubble = _Bubble(
           fromUser: m.fromUser,
           accent: ac,
           text: pending ? '…' : m.text,
           cutOff: m.cutOff,
           onRetry: canRetry ? () => _retry(guide, i) : null,
+        );
+        if (i != forgetNoticeAt) return bubble;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [bubble, const _ForgetNotice()],
         );
       },
     );
@@ -612,6 +620,27 @@ class _QuickPrompts extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Item 140: shown once, under the reply where Nova first made room.
+class _ForgetNotice extends StatelessWidget {
+  const _ForgetNotice();
+
+  static const text =
+      'This conversation is getting long, so Nova now remembers only the most '
+      'recent part. Start a new conversation for a fresh start.';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.vyana;
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, right: 40, bottom: 12),
+      child: Text(
+        text,
+        style: VyanaType.caption.copyWith(color: t.textMuted, height: 1.4),
       ),
     );
   }

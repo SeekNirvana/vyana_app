@@ -116,6 +116,9 @@ part 'src/screens/ecg_screen.dart';
 part 'src/screens/profile_screen.dart';
 part 'src/screens/ring_data_screen.dart';
 part 'src/screens/ring_onboarding_screen.dart';
+part 'src/screens/welcome_tour_screen.dart';
+part 'src/screens/pairing_walkthrough.dart';
+part 'src/widgets/chart_scrubber.dart';
 part 'src/mwa_wallet_picker.dart';
 part 'src/screens/wallet_screen.dart';
 part 'src/screens/ring_orders_screen.dart';
@@ -136,6 +139,19 @@ Future<void> main() async {
       ),
     ),
   );
+}
+
+/// Lets a notification answer open a screen from outside the widget tree.
+final GlobalKey<NavigatorState> vyanaNavigatorKey = GlobalKey<NavigatorState>();
+
+/// Item 141: a short stretch, five minutes.
+void openSitStillGuide() {
+  final nav = vyanaNavigatorKey.currentState;
+  final stretch = activityById('stretching');
+  if (nav == null || stretch == null) return;
+  nav.push(MaterialPageRoute<void>(
+    builder: (_) => ActivityDetailScreen(activity: stretch, minutes: 5),
+  ));
 }
 
 class RingApp extends ConsumerStatefulWidget {
@@ -159,6 +175,18 @@ class _RingAppState extends ConsumerState<RingApp> {
   late bool _storageReady = widget.storageReady;
   late String? _failureReason = widget.storageFailureReason;
 
+  @override
+  void initState() {
+    super.initState();
+    // Item 141: "Guide me" on the sitting-still nudge, or a tap on it.
+    VitalsNotificationService.instance.onSitStillGuide = openSitStillGuide;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (await VitalsNotificationService.instance.launchedForSitStillGuide()) {
+        openSitStillGuide();
+      }
+    });
+  }
+
   Future<void> _retryStorage() async {
     await VyanaStorageService.instance.retry();
     if (!mounted) return;
@@ -174,6 +202,7 @@ class _RingAppState extends ConsumerState<RingApp> {
     final displayScale = ref.watch(displayScaleProvider);
     return MaterialApp(
       title: 'Vyana',
+      navigatorKey: vyanaNavigatorKey,
       debugShowCheckedModeBanner: false,
       theme: VyanaTheme.light(),
       darkTheme: VyanaTheme.dark(),

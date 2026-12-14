@@ -990,12 +990,14 @@ Future<T?> showVyanaConfirmDialog<T>({
   required String title,
   required String message,
   String confirmLabel = 'Confirm',
-  String cancelLabel = 'Cancel',
+  // Null shows only the confirm button, and the card can't be tapped away.
+  String? cancelLabel = 'Cancel',
   bool destructive = false,
 }) {
   final t = context.vyana;
   return showDialog<T>(
     context: context,
+    barrierDismissible: cancelLabel != null,
     builder: (ctx) {
       return Dialog(
         backgroundColor: Colors.transparent,
@@ -1013,14 +1015,16 @@ Future<T?> showVyanaConfirmDialog<T>({
               const SizedBox(height: 18),
               Row(
                 children: [
-                  Expanded(
-                    child: Cta(
-                      label: cancelLabel,
-                      solid: false,
-                      onTap: () => Navigator.of(ctx).pop(false),
+                  if (cancelLabel != null) ...[
+                    Expanded(
+                      child: Cta(
+                        label: cancelLabel,
+                        solid: false,
+                        onTap: () => Navigator.of(ctx).pop(false),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
+                    const SizedBox(width: 10),
+                  ],
                   Expanded(
                     child: Cta(
                       label: confirmLabel,
@@ -1060,6 +1064,14 @@ Future<void> confirmExitVyanaApp(
     SystemNavigator.pop();
   }
 }
+
+/// A finished reply cut into sentences for Nova's voice, which generates a
+/// whole chunk before any of it plays (item 134).
+List<String> splitSpokenSentences(String text) => text
+    .split(RegExp(r'(?<=[.!?])\s+'))
+    .map((s) => s.trim())
+    .where((s) => s.isNotEmpty)
+    .toList();
 
 /// Strips lightweight markdown markers before TTS reads guide replies aloud.
 String stripGuideMarkdown(String text) {

@@ -141,13 +141,35 @@ class ChatHistoryController extends ChangeNotifier {
   }
 
   /// Records how the message about to be sent was given.
+  ///
+  /// Item 135: a tap on the speaker lasts only until you switch between
+  /// typing and speaking, and speaking always gets a spoken reply ("if I
+  /// speak, Nova speaks back"). A tap made while typing holds while you
+  /// keep typing.
   void noteInput({required bool spoken}) {
+    if (spoken || spoken != _lastSpoken) {
+      if (_voiceOverride != null) notifyListeners();
+      _voiceOverride = null;
+    }
     _lastSpoken = spoken;
   }
 
   void _resetVoice() {
     _lastSpoken = false;
     _voiceOverride = null;
+    _forgetNoticeIndex = null;
+  }
+
+  /// Item 140: the reply under which Nova first made room in this
+  /// conversation, shown once with a muted line. In memory only, never
+  /// stored as part of her answer; a new conversation clears it.
+  int? _forgetNoticeIndex;
+  int? get forgetNoticeIndex => _forgetNoticeIndex;
+
+  void noteMadeRoom(int replyIndex) {
+    if (_forgetNoticeIndex != null) return;
+    _forgetNoticeIndex = replyIndex;
+    notifyListeners();
   }
 
   Future<void> _loadSavePref() async {

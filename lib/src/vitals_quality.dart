@@ -301,6 +301,14 @@ const double kRestingHrFloor = 40;
 /// failing, and rose would read as a verdict on a lie-in.
 const double kLongSleepHours = 10;
 
+/// Below this many hours a night's sleep shows red: 7, or the person's own
+/// adopted target when that is shorter (§14), so a night they called normal
+/// is never red.
+double sleepRedBelowHours() {
+  final target = sleepScoreDurationTarget.inSeconds / 3600;
+  return target < kSleepHoursMin ? target : kSleepHoursMin;
+}
+
 VitalVerdict vitalVerdict({
   required VitalsMetricKind kind,
   required VitalReferenceRange range,
@@ -330,10 +338,10 @@ VitalVerdict vitalVerdict({
     return (quality: 'level', captionSuffix: null, note: null);
   }
 
-  // Sleep is measured against the user's own target (§14), not the range.
+  // Item 138: red only under 7 h, which matches the "Recommended 7–9 h"
+  // caption; the sleep score still aims for the (8 h or personal) target.
   if (kind == VitalsMetricKind.sleep) {
-    final target = sleepScoreDurationTarget.inSeconds / 3600;
-    if (value < target) {
+    if (value < sleepRedBelowHours()) {
       return (quality: 'poor', captionSuffix: 'BELOW', note: null);
     }
     if (value > kLongSleepHours) {
@@ -1175,23 +1183,24 @@ CapturedReading? capturedReadingFrom(
   switch (type) {
     case DeviceAppControlMeasureHealthDataType.heartRate:
       final v = plausibleHeartRate(
-        readInt(map['deviceRealHeartRate'], const ['heartRate', 'value']) ??
+        liveInt(map['deviceRealHeartRate'], const ['heartRate', 'value']) ??
             readInt(map['deviceRealSport'], const ['heartRate']),
       );
       return v == null ? null : whole(VitalsMetricKind.heartRate, v);
     case DeviceAppControlMeasureHealthDataType.bloodOxygen:
       final v = plausibleSpo2(
-        readInt(map['deviceRealBloodOxygen'], const ['bloodOxygen', 'value']),
+        liveInt(map['deviceRealBloodOxygen'], const ['bloodOxygen', 'value']),
       );
       return v == null ? null : whole(VitalsMetricKind.spo2, v);
     case DeviceAppControlMeasureHealthDataType.hrv:
       final v = plausibleHrv(
-        readInt(map['deviceRealECGAlgorithmHRV'], const ['hrv', 'value']),
+        liveInt(map['deviceRealHRV'], const ['hrv', 'value']) ??
+            liveInt(map['deviceRealECGAlgorithmHRV'], const ['hrv', 'value']),
       );
       return v == null ? null : whole(VitalsMetricKind.hrv, v);
     case DeviceAppControlMeasureHealthDataType.bodyTemperature:
       final v = validTemperature(
-        readDouble(map['deviceRealTemperature'], const ['temperature', 'value']),
+        liveDouble(map['deviceRealTemperature'], const ['temperature', 'value']),
       );
       return v == null
           ? null
@@ -1215,7 +1224,7 @@ CapturedReading? capturedReadingFrom(
             );
     case DeviceAppControlMeasureHealthDataType.bloodGlucose:
       final v = plausibleGlucose(
-        readDouble(map['deviceRealBloodGlucose'], const ['bloodGlucose', 'value']),
+        liveDouble(map['deviceRealBloodGlucose'], const ['bloodGlucose', 'value']),
       );
       return v == null
           ? null
@@ -1227,7 +1236,7 @@ CapturedReading? capturedReadingFrom(
             );
     case DeviceAppControlMeasureHealthDataType.pressure:
       final v =
-          readDouble(map['deviceRealPressure'], const ['pressure', 'value']);
+          liveDouble(map['deviceRealPressure'], const ['pressure', 'value']);
       return v == null
           ? null
           : CapturedReading(
@@ -1262,4 +1271,30 @@ List<VitalHistoryPoint> withCapturedReadings(
   ];
   if (extra.isEmpty) return points;
   return [...points, ...extra]..sort((a, b) => a.time.compareTo(b.time));
+}
+
+/// Item 142: per metric, the last reading taken in the half hour before
+/// [start] and the first in the half hour after [end]. A sauna practice runs
+/// with the ring off, so these are its only numbers.
+({
+  Map<VitalsMetricKind, CapturedReading> before,
+  Map<VitalsMetricKind, CapturedReading> after,
+}) readingsAround(
+  Iterable<CapturedReading> all, {
+  required DateTime start,
+  required DateTime end,
+  Duration window = const Duration(minutes: 30),
+}) {
+  final before = <VitalsMetricKind, CapturedReading>{};
+  final after = <VitalsMetricKind, CapturedReading>{};
+  for (final r in all) {
+    if (!r.at.isAfter(start) && start.difference(r.at) <= window) {
+      final seen = before[r.kind];
+      if (seen == null || r.at.isAfter(seen.at)) before[r.kind] = r;
+    } else if (!r.at.isBefore(end) && r.at.difference(end) <= window) {
+      final seen = after[r.kind];
+      if (seen == null || r.at.isBefore(seen.at)) after[r.kind] = r;
+    }
+  }
+  return (before: before, after: after);
 }
