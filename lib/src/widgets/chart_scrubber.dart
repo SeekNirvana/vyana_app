@@ -16,8 +16,8 @@ int nearestScrubIndex(List<double> xs, double dx) {
   return best;
 }
 
-/// Hold a finger on a chart and drag: a line, a dot and a label follow the
-/// nearest point. A long press, so a quick swipe still scrolls the page.
+/// Drag a finger sideways along a chart, or hold it there: a line, a dot and a
+/// label follow the nearest point. Up-and-down swipes still scroll the page.
 ///
 /// With [onAsk], letting go keeps the label up with an "Ask Nova" button;
 /// a tap anywhere else puts it away. Without it, letting go hides it.
@@ -99,6 +99,12 @@ class _ChartScrubberState extends State<ChartScrubber> {
           onLongPressMoveUpdate: (d) => _move(d.localPosition.dx),
           onLongPressEnd: (_) => _release(),
           onLongPressCancel: () => _show(null),
+          // Holding first is not something people guess, so a sideways
+          // drag reads the chart too.
+          onHorizontalDragStart: (d) => _move(d.localPosition.dx),
+          onHorizontalDragUpdate: (d) => _move(d.localPosition.dx),
+          onHorizontalDragEnd: (_) => _release(),
+          onHorizontalDragCancel: () => _show(null),
           child: OverlayPortal(
             controller: _portal,
             overlayChildBuilder: _label,

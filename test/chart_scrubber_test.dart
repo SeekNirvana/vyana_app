@@ -209,4 +209,50 @@ void main() {
     await tester.pump();
     expect(find.text('Ask Nova'), findsOneWidget);
   });
+
+  testWidgets('a sideways drag reads the chart without holding first',
+      (tester) async {
+    final values = [40, 55, 70, 62];
+    await tester.pumpWidget(MaterialApp(
+      theme: VyanaTheme.light(),
+      home: Scaffold(
+        body: ListView(
+          children: [
+            const SizedBox(height: 120),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+              width: 300,
+              height: 90,
+              child: ChartScrubber(
+                count: values.length,
+                color: Colors.green,
+                pointAt: (i, size) => Offset(i * size.width / 3, 45),
+                labelFor: (i) => ('Day ${i + 1}', 'Readiness ${values[i]}'),
+                child: const ColoredBox(color: Colors.white),
+              ),
+            ),
+            ),
+            const SizedBox(height: 2000),
+          ],
+        ),
+      ),
+    ));
+    final chart = tester.getTopLeft(find.byType(ChartScrubber));
+    final gesture = await tester.startGesture(chart + const Offset(5, 45));
+    await gesture.moveBy(const Offset(30, 0));
+    await tester.pump();
+    await gesture.moveTo(chart + const Offset(200, 45));
+    await tester.pump();
+    expect(find.text('Readiness 70'), findsOneWidget);
+    await gesture.up();
+    await tester.pump();
+    expect(find.textContaining('Readiness'), findsNothing);
+
+    // An up-and-down swipe on the chart still scrolls the page.
+    await tester.drag(find.byType(ChartScrubber), const Offset(0, -100));
+    await tester.pump();
+    expect(tester.getTopLeft(find.byType(ChartScrubber)).dy, lessThan(chart.dy));
+    expect(find.textContaining('Readiness'), findsNothing);
+  });
 }
