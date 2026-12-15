@@ -307,3 +307,6 @@ See this tour again in
 
 # v1.1.8 — Nova settings heading (136)
 Model and voice
+
+# v1.1.8 — Share the sync log
+Share log
