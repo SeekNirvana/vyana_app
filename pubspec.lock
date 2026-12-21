@@ -2145,11 +2145,11 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "v0.2.7"
-      resolved-ref: "8e475e6ec92ba5d8ca74c9b840701ed58b230578"
+      ref: "31a1eace9665191056aa6236d5909cc126911804"
+      resolved-ref: "31a1eace9665191056aa6236d5909cc126911804"
       url: "https://github.com/SeekNirvana/vyana_sdk.git"
     source: git
-    version: "0.2.7"
+    version: "0.2.9"
   wallet:
     dependency: transitive
     description:

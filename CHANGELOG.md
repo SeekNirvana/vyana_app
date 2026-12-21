@@ -1,5 +1,38 @@
 # Changelog
 
+## v1.1.9 — 2026-12-22 · Android finds the ring, and setup says to keep it charging
+
+**TL;DR**
+
+- **Pairing on Android:** the ring is found even when the phone has no
+  saved name for it, the cause of "no ring found" on some phones (vyana_sdk
+  0.2.9).
+- **Readings on Android:** a live glucose test keeps its decimal (5.6, not
+  5), and blood pressure that arrives with HRV is kept (vyana_sdk 0.2.8).
+- **Setup:** every first-setup screen, up to the dashboard, says "Keep your
+  ring on its charger until setup is done."
+
+### Added
+
+- The charger note on the welcome tour, profile, ring setup and scan
+  screens during first setup only; the tour replayed from You has none.
+
+### Fixed
+
+- Android scans also keep any device whose advert carries the ring's
+  product code, so a ring with no cached Bluetooth name is listed (by its
+  advertised name, or its address).
+- Android live glucose keeps its decimal and no longer drops temperature;
+  blood pressure sent with HRV is saved.
+
+### Known
+
+- vyana_sdk has no v0.2.9 tag yet, so the app pins the SDK main commit
+  31a1eac (PRs #1 and #2 merged).
+- The new Android scan was tried on one phone, with a build where only the
+  new scan could find the ring. It has not been run on the Huawei Mate 9
+  that could not find the ring.
+
 ## v1.1.8 — 2026-12-16 · Help pairing the ring, and reading your charts by touch
 
 **TL;DR**
