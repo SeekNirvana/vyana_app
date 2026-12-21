@@ -11,9 +11,23 @@ const String kWelcomeTourSeenKey = 'vyana.welcome_tour_seen_v1';
 /// How screen 1–3 was left.
 enum WelcomeTourExit { profile, restore }
 
+/// True from the first screen of the first-open flow until Home: the tour,
+/// the profile, pairing and the ring's setup all show [SetupChargerNote].
+final ValueNotifier<bool> firstSetupActive = ValueNotifier(false);
+
 /// The whole first-open flow: screens 1–3, then the profile editor (4), the
 /// cycle sheet for women as before, then "Let's begin!" (5).
 Future<void> runWelcomeTour(BuildContext context, WidgetRef ref) async {
+  firstSetupActive.value = true;
+  try {
+    await _runWelcomeTourSteps(context, ref);
+  } finally {
+    // Every way out of the flow ends on Home (the ring's setup pops to it).
+    firstSetupActive.value = false;
+  }
+}
+
+Future<void> _runWelcomeTourSteps(BuildContext context, WidgetRef ref) async {
   final nav = Navigator.of(context);
   final exit = await nav.push<WelcomeTourExit>(
     MaterialPageRoute(builder: (_) => const WelcomeTourScreen()),
@@ -263,6 +277,42 @@ class LetsBeginScreen extends StatelessWidget {
   }
 }
 
+/// "Keep your ring on its charger" at the top of every first-open screen,
+/// and nothing anywhere else (not on the You → Welcome tour replay either).
+class SetupChargerNote extends StatelessWidget {
+  const SetupChargerNote({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.vyana;
+    return ValueListenableBuilder<bool>(
+      valueListenable: firstSetupActive,
+      builder: (context, active, _) => !active
+          ? const SizedBox.shrink()
+          : Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: t.green.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  VyanaIcon('batteryCharging', size: 18, color: t.green),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Keep your ring on its charger until setup is done.',
+                      style: VyanaType.bodySm.copyWith(color: t.text),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
 /// Step counter and Skip on top, the page, the buttons at the bottom.
 class _TourFrame extends StatelessWidget {
   const _TourFrame({
@@ -303,6 +353,10 @@ class _TourFrame extends StatelessWidget {
                       ),
                   ],
                 ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 0),
+                child: SetupChargerNote(),
               ),
               Expanded(child: child),
               Padding(

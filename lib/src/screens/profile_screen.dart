@@ -211,6 +211,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           canSave: _canSave,
           onSave: _save,
           children: [
+            const SetupChargerNote(),
             Text(
               tour
                   ? 'Your age and how often you train set the healthy ranges '

@@ -520,6 +520,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
                 ],
               ),
               const SizedBox(height: 14),
+              const SetupChargerNote(),
               if (accessDenied)
                 AccessDeniedPanel(
                   title: _scanAccess!.denialTitle,
