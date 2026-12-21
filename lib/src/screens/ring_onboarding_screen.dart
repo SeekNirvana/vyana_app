@@ -820,7 +820,11 @@ class _RingOnboardingScreenState extends ConsumerState<RingOnboardingScreen>
           child: SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-              child: LayoutBuilder(builder: (context, constraints) {
+              // The note sits outside the LayoutBuilder so the ring art is
+              // sized to the space left under it.
+              child: Column(children: [
+                const SetupChargerNote(),
+                Expanded(child: LayoutBuilder(builder: (context, constraints) {
                 final ringBox = onboardingRingBox(constraints.maxHeight);
                 return Column(
                 children: [
@@ -908,7 +912,8 @@ class _RingOnboardingScreenState extends ConsumerState<RingOnboardingScreen>
                     ),
                 ],
                 );
-              }),
+              })),
+              ]),
             ),
           ),
         ),

@@ -36,6 +36,29 @@ void main() {
     expect(find.textContaining('I have a backup'), findsNothing);
   });
 
+  const chargerNote = 'Keep your ring on its charger until setup is done.';
+
+  testWidgets('first-open setup says to keep the ring on its charger',
+      (tester) async {
+    firstSetupActive.value = true;
+    addTearDown(() => firstSetupActive.value = false);
+    await open(tester);
+    expect(find.text(chargerNote), findsOneWidget);
+    await tester.tap(find.text('Get started'));
+    await tester.pumpAndSettle();
+    expect(find.text(chargerNote), findsOneWidget);
+
+    // Reaching Home ends setup, and the note goes with it.
+    firstSetupActive.value = false;
+    await tester.pump();
+    expect(find.text(chargerNote), findsNothing);
+  });
+
+  testWidgets('the replay from You has no charger note', (tester) async {
+    await open(tester, replay: true);
+    expect(find.text(chargerNote), findsNothing);
+  });
+
   test('Help opens the website guide', () {
     expect(kHelpUrl, 'https://seeknirvana.com/help?utm_source=vyana_app');
   });
