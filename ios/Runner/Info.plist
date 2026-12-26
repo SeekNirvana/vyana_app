@@ -38,6 +38,10 @@
 				</array>
 			</dict>
 		</array>
+		<!-- As on Android: a wallet app returns through vyana://, and Flutter
+		     would treat that as a route and open a second home screen. -->
+		<key>FlutterDeepLinkingEnabled</key>
+		<false/>
 		<key>LSApplicationQueriesSchemes</key>
 		<array>
 			<string>phantom</string>
@@ -56,8 +60,16 @@
 		     for recording routes, which is what the person is actually
 		     agreeing to, and a purpose string has to name the real use. -->
 		<string>Vyana uses your location to record the route of walks, runs and rides you start.</string>
+		<!-- AI setup lets a person point the guides at their own model server,
+		     usually on the same Wi-Fi; iOS asks before the first such request. -->
+		<key>NSLocalNetworkUsageDescription</key>
+		<string>Vyana connects to your local network only if you set up your own AI server for the guides.</string>
 		<key>NSMicrophoneUsageDescription</key>
-		<string>Vyana needs microphone access so you can speak prompts to your on-device guides.</string>
+		<string>Vyana listens when you speak to Nova, or while you hold your ring to talk.</string>
+		<!-- Vyana never asks for this. The ring SDK's precompiled DFUnits contains
+		     a music player, and Apple refuses the upload without the string. -->
+		<key>NSAppleMusicUsageDescription</key>
+		<string>Vyana does not use your music library. The ring maker's software includes a music player that Vyana never turns on.</string>
 		<key>NSCameraUsageDescription</key>
 		<string>Vyana uses the camera to photograph meals for your nourishment journal.</string>
 		<key>NSPhotoLibraryUsageDescription</key>

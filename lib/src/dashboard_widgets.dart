@@ -497,11 +497,21 @@ class DeviceTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        deviceLabel(device),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: VyanaType.label.copyWith(color: t.text),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              deviceLabel(device),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: VyanaType.label.copyWith(color: t.text),
+                            ),
+                          ),
+                          if (ringKindOf(device) case final kind?) ...[
+                            const SizedBox(width: 8),
+                            MonoEyebrow(kind.modelName, size: 9.5),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 3),
                       Text(

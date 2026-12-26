@@ -8,6 +8,7 @@
 /// its own.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -17,12 +18,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/db.dart';
+import '../ring/ring_identity.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'auto_backup.dart';
 import 'backup_file.dart';
 import 'backup_payload.dart';
 import 'file_exchange_service.dart';
+import 'voice_notes_service.dart';
 import 'vyana_storage_service.dart';
 
 /// One backup service for the app.
@@ -139,19 +142,12 @@ class BackupService {
       final when = now ?? DateTime.now();
 
       final settings = await _settingsToBackUp();
-      final payload = await buildBackupPayload(
-        db: _db,
-        settings: settings,
-        now: when,
-      );
-      final photos = await collectMealPhotos(
-        db: _db,
-        mealPhotosPath: VyanaStorageService.instance.mealPhotosPath,
-      );
+      final payload = await _buildPayload(settings: settings, now: when);
+      final files = await _collectFiles();
 
       final bytes = await writeBackup(
         payload: payload,
-        files: photos,
+        files: files,
         passphrase: passphrase,
         appVersion: appVersion,
         createdAt: when,
@@ -204,19 +200,27 @@ class BackupService {
   /// Throws [BackupException] with the reason, which the caller shows: the
   /// four cases read differently on purpose and the screen must not
   /// flatten them into "restore failed".
-  Future<BackupRestoreReport> restoreFrom({
+  ///
+  /// This phone keeps one ring's readings at a time. A backup from another
+  /// ring brings back the user's own entries and leaves that ring's readings
+  /// out. When the two cannot be told apart, [askSameRing] decides: true
+  /// restores the readings, false leaves them out, null gives up. Null is
+  /// returned only then, with nothing changed.
+  Future<BackupRestoreReport?> restoreFrom({
     required File file,
     required String passphrase,
+    required Future<bool?> Function() askSameRing,
   }) async {
     final contents = await openBackup(
       bytes: await file.readAsBytes(),
       passphrase: passphrase,
     );
 
-    final report = await restoreBackupPayload(
-      db: _db,
+    final report = await restoreForThisRing(
       payload: contents.payload,
+      askSameRing: askSameRing,
     );
+    if (report == null) return null;
 
     await VyanaStorageService.instance.ensureReady();
     final photos = await restoreMealPhotos(
@@ -224,8 +228,92 @@ class BackupService {
       mealPhotosPath: VyanaStorageService.instance.mealPhotosPath,
     );
 
+    final tables = contents.payload['tables'];
+    if (!report.leftOutRingData &&
+        tables is Map &&
+        tables.containsKey('voice_notes')) {
+      final notes = VoiceNotesService(_db);
+      await restoreVoiceNotes(
+        files: contents.files,
+        folder: await notes.folder(),
+      );
+      await notes.removeUnknownFiles();
+    }
+
     await _restoreSettings(contents.payload['settings']);
     return report.withPhotos(photos);
+  }
+
+  /// Everything a backup carries that is not a row.
+  Future<Map<String, BackupFileReader>> _collectFiles() async => {
+        ...await collectMealPhotos(
+          db: _db,
+          mealPhotosPath: VyanaStorageService.instance.mealPhotosPath,
+        ),
+        ...await collectVoiceNotes(
+          db: _db,
+          folder: await VoiceNotesService(_db).folder(),
+        ),
+      };
+
+  /// The database half of [restoreFrom], from an opened backup.
+  Future<BackupRestoreReport?> restoreForThisRing({
+    required Map<String, Object?> payload,
+    required Future<bool?> Function() askSameRing,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final backupOwner = backupRingOwner(payload);
+    var phoneOwner = await RingDataOwnerStore.load();
+    // No ring paired and nothing recorded here: there is no other ring for
+    // these readings to be mixed with.
+    final ringInUse = prefs.containsKey(kPairedRingKey) ||
+        await _db.hasRingRecordedData();
+    if (!ringInUse) phoneOwner = null;
+
+    var includeRingData = true;
+    if (backupOwner != null && ringInUse) {
+      switch ((phoneOwner ?? RingDataOwner.unidentified)
+          .compareToOwner(backupOwner)) {
+        case RingMatch.same:
+          break;
+        case RingMatch.different:
+          includeRingData = false;
+        case RingMatch.unknown:
+          final same = await askSameRing();
+          if (same == null) return null;
+          includeRingData = same;
+      }
+    }
+
+    // Written first: if the app stops in between, a ring that did not make
+    // these readings is asked about rather than taken for the one that did.
+    if (backupOwner != null && !ringInUse) {
+      await RingDataOwnerStore.save(backupOwner);
+    }
+    return restoreBackupPayload(
+      db: _db,
+      payload: payload,
+      includeRingData: includeRingData,
+    );
+  }
+
+  Future<Map<String, Object?>> _buildPayload({
+    required Map<String, Object?> settings,
+    required DateTime now,
+  }) async {
+    final before = await RingDataOwnerStore.load();
+    final payload = await buildBackupPayload(
+      db: _db,
+      settings: settings,
+      now: now,
+    );
+    // A switch in the middle of this would put one ring's name on the
+    // other's readings, so then it names neither.
+    final after = await RingDataOwnerStore.load();
+    final ring = jsonEncode(before?.toJson()) == jsonEncode(after?.toJson())
+        ? before
+        : RingDataOwner.unidentified;
+    return {...payload, if (ring != null) 'ring': ring.toJson()};
   }
 
   /// Lets the person choose a backup. Null if they chose none.
@@ -350,18 +438,14 @@ class BackupService {
 
       await VyanaStorageService.instance.ensureReady();
       final when = now ?? DateTime.now();
-      final payload = await buildBackupPayload(
-        db: _db,
+      final payload = await _buildPayload(
         settings: await _settingsToBackUp(),
         now: when,
       );
-      final photos = await collectMealPhotos(
-        db: _db,
-        mealPhotosPath: VyanaStorageService.instance.mealPhotosPath,
-      );
+      final files = await _collectFiles();
       final bytes = await writeBackup(
         payload: payload,
-        files: photos,
+        files: files,
         passphrase: passphrase,
         appVersion: appVersion,
         createdAt: when,

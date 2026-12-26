@@ -513,6 +513,7 @@ HomeSuggestion homeSuggestionFor({
   List<SessionRow> history = const [],
   List<SessionRow> todaysFinished = const [],
   WeeklyPlan plan = WeeklyPlan.empty,
+  bool tracksBody = true,
 }) {
   // Item 46: a planned day replaces the day suggestion, and the morning's
   // short practice too when the user usually trains before noon. Each stays
@@ -536,7 +537,7 @@ HomeSuggestion homeSuggestionFor({
     return HomeSuggestion(
       activityId: planned.activityId,
       heading: 'Planned today',
-      reason: suggestedReasonFor(intent, readiness),
+      reason: suggestedReasonFor(intent, readiness, tracksBody: tracksBody),
       minutes: openWithMinutesFor(planned.activityId, history),
       // Item 93: "PLANNED · 2 OF 3" on its own when there is no length to
       // give. The plan stores no length, and a number beside it read as if
@@ -568,13 +569,14 @@ HomeSuggestion homeSuggestionFor({
           pins: pins,
           history: history,
           todaysFinished: todaysFinished,
+          tracksBody: tracksBody,
         );
       }
       final activity = activityById(id) ?? activityById('breathwork')!;
       return HomeSuggestion(
         activityId: id,
         heading: 'Suggested practice',
-        reason: suggestedReasonFor(intent, readiness),
+        reason: suggestedReasonFor(intent, readiness, tracksBody: tracksBody),
         minutes: suggestedMinutesFor(intent, activity),
       );
 
@@ -613,6 +615,7 @@ HomeSuggestion homeSuggestionFor({
         pins: pins,
         history: history,
         todaysFinished: todaysFinished,
+        tracksBody: tracksBody,
       );
   }
 }
@@ -642,6 +645,7 @@ HomeSuggestion _daySlotSuggestion({
   required List<String> pins,
   required List<SessionRow> history,
   required List<SessionRow> todaysFinished,
+  required bool tracksBody,
 }) {
   final doneToday = {
     for (final s in todaysFinished) s.vyanaActivityType,
@@ -657,7 +661,7 @@ HomeSuggestion _daySlotSuggestion({
       HomeSuggestion(
         activityId: id,
         heading: 'Suggested activity',
-        reason: suggestedReasonFor(intent, readiness),
+        reason: suggestedReasonFor(intent, readiness, tracksBody: tracksBody),
         minutes: openWithMinutesFor(id, history),
         meta: lengthLabelFor(id, history),
         offerPin: offerPin,
@@ -692,7 +696,7 @@ HomeSuggestion _daySlotSuggestion({
   return HomeSuggestion(
     activityId: id,
     heading: 'Suggested activity',
-    reason: suggestedReasonFor(intent, readiness),
+    reason: suggestedReasonFor(intent, readiness, tracksBody: tracksBody),
     minutes: openWithMinutesFor(id, history),
     meta: lengthLabelFor(id, history),
     offerPin: true,
@@ -701,7 +705,18 @@ HomeSuggestion _daySlotSuggestion({
 }
 
 /// The one-line reason under the suggested-practice heading.
-String suggestedReasonFor(DayIntent intent, int? readiness) {
+String suggestedReasonFor(
+  DayIntent intent,
+  int? readiness, {
+  bool tracksBody = true,
+}) {
+  if (!tracksBody) {
+    return switch (intent) {
+      DayIntent.recover => 'An easy way to rest today',
+      DayIntent.perform => 'Primes you before a hard session',
+      DayIntent.settle => 'Helps a busy mind slow down',
+    };
+  }
   switch (intent) {
     case DayIntent.recover:
       return readiness != null && readiness < 50

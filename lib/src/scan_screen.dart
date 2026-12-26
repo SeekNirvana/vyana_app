@@ -12,6 +12,7 @@ class DeviceScanScreen extends StatefulWidget {
     required this.onReconnectPaired,
     required this.onUnpair,
     required this.onConnectedDeviceDetected,
+    this.onBeforePair,
     this.lastSyncedAt,
     this.onRename,
     this.onFirstConnected,
@@ -27,7 +28,14 @@ class DeviceScanScreen extends StatefulWidget {
   final RingVitals vitals;
   final Future<bool> Function(dynamic device) onConnect;
   final Future<bool> Function() onReconnectPaired;
-  final Future<bool> Function() onUnpair;
+  /// Null when the person changed their mind.
+  final Future<bool?> Function(BuildContext context) onUnpair;
+
+  /// Asks what has to be asked before a ring is paired: a different ring
+  /// clears what the last one recorded. False when the person says no.
+  final Future<bool> Function(BuildContext context, dynamic device)?
+      onBeforePair;
+
   /// Completes once the ring is saved as paired (item 111).
   final Future<void> Function(dynamic device) onConnectedDeviceDetected;
 
@@ -89,7 +97,8 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
       _status = _connected
           ? 'Connected to ${_pairedRing!.displayName}'
           : 'Paired with ${_pairedRing!.displayName}';
-      _scanHint = 'Unpair this PRANA ring before scanning for another one.';
+      _scanHint = 'Unpair this ${_pairedRing!.kind.ringName} before scanning '
+          'for another one.';
     }
   }
 
@@ -107,15 +116,16 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     if (_pairedRing != null) {
       setState(() {
         _status = 'Unpair ${_pairedRing!.displayName} before scanning';
-        _scanHint = 'Other PRANA rings stay hidden until unpair succeeds.';
+        _scanHint = 'Other rings stay hidden until unpair succeeds.';
         _scanAccess = null;
       });
       return;
     }
 
+    _bluetoothWatch?.cancel();
     setState(() {
       _isScanning = true;
-      _status = 'Preparing PRANA scan';
+      _status = 'Preparing to scan';
       _scanHint = 'Checking Bluetooth scan access';
       _devices = [];
       _scanAccess = null;
@@ -123,7 +133,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
 
     try {
       // Before permissions: with the radio off the scan returns nothing and
-      // the screen said "Scanning for PRANA rings" until it gave up, which
+      // the screen said "Scanning" until it gave up, which
       // reads as "no ring found" rather than "turn Bluetooth on".
       if (await widget.repo.bluetoothState() == BluetoothState.off) {
         final shown = await widget.repo.requestEnableBluetooth();
@@ -134,6 +144,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
               ? 'Turn it on and scan again.'
               : 'Turn Bluetooth on in Settings, then scan again.';
         });
+        _scanOnceBluetoothIsOn();
         return;
       }
 
@@ -151,22 +162,32 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
       if (!mounted) return;
       setState(() {
         _scanAccess = scanAccess;
-        _status = 'Scanning for PRANA rings';
-        _scanHint = 'Scanning for nearby PRANA-compatible rings';
+        _status = 'Scanning for ${RingKind.allNames} rings';
+        _scanHint = _scanningHint;
       });
 
-      final devices = await widget.repo.scanDevices(seconds: 8);
+      _countDownToScan(widget.repo.scanDelay);
+      final devices = await widget.repo.scanDevices(
+        seconds: _scanSeconds,
+      );
+      _scanCountdown?.cancel();
+      // With no ring paired, "connected" is about a PRANA: only its SDK takes
+      // over a ring that system Bluetooth has connected.
+      final pranas = [
+        for (final device in devices)
+          if (ringKindOf(device) != RingKind.svara) device,
+      ];
       dynamic connectedScanDevice;
-      for (final device in devices) {
+      for (final device in pranas) {
         if (deviceLooksSystemConnected(device)) {
           connectedScanDevice = device;
           break;
         }
       }
       final alreadyConnected =
-          devices.isNotEmpty && await widget.repo.isConnected();
+          pranas.isNotEmpty && await widget.repo.isConnected();
       connectedScanDevice = alreadyConnected
-          ? connectedScanDevice ?? devices.first
+          ? connectedScanDevice ?? pranas.first
           : null;
       if (!mounted) return;
       setState(() {
@@ -177,7 +198,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
         _status = connectedScanDevice != null
             ? 'Connected to ${deviceLabel(connectedScanDevice)}'
             : devices.isEmpty
-            ? 'No PRANA rings found'
+            ? 'No rings found'
             : 'Found ${devices.length} ring${devices.length == 1 ? '' : 's'}';
         _scanHint = connectedScanDevice != null
             ? 'Ring connected. You can go back to the home screen.'
@@ -186,6 +207,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
             : 'Tap a ring to connect.';
       });
       if (connectedScanDevice != null) {
+        if (!await _mayPair(connectedScanDevice)) return;
         // Item 111: awaited, so setup is decided about a ring that has been
         // saved rather than one still being written.
         await widget.onConnectedDeviceDetected(connectedScanDevice);
@@ -206,10 +228,69 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
         _scanHint = 'SDK scan failed: $error';
       });
     } finally {
+      _scanCountdown?.cancel();
       if (mounted) {
         setState(() => _isScanning = false);
       }
     }
+  }
+
+  /// A PRANA calls out only once every 3 seconds, and the phone misses some of
+  /// those calls. 15 seconds gives it five chances; 8 gave two or three, and a
+  /// ring beside the phone was often not listed.
+  static const _scanSeconds = 15;
+  static const _scanningHint =
+      'Looking for rings nearby. This takes $_scanSeconds seconds.';
+
+  Timer? _scanCountdown;
+  Timer? _bluetoothWatch;
+
+  /// Scans by itself once Bluetooth comes on, from Android's question or from
+  /// Settings, so the screen never says it is off when it is not.
+  void _scanOnceBluetoothIsOn() {
+    _bluetoothWatch?.cancel();
+    var asking = false;
+    _bluetoothWatch = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (asking) return;
+      asking = true;
+      final state = await widget.repo.bluetoothState();
+      asking = false;
+      if (!mounted || !timer.isActive || state == BluetoothState.off) return;
+      timer.cancel();
+      unawaited(_scan());
+    });
+  }
+
+  /// Android lets an app start only a few scans in half a minute, so one asked
+  /// for soon after others begins with a [wait].
+  void _countDownToScan(Duration wait) {
+    _scanCountdown?.cancel();
+    if (wait <= Duration.zero || !mounted) return;
+    final begins = DateTime.now().add(wait);
+    void show() {
+      final left = begins.difference(DateTime.now());
+      final seconds = (left.inMilliseconds / 1000).ceil();
+      setState(() {
+        _status = seconds > 0
+            ? 'Scanning in $seconds s'
+            : 'Scanning for ${RingKind.allNames} rings';
+        _scanHint = seconds > 0
+            ? 'Android allows only a few scans in a row. This one starts by '
+                'itself.'
+            : _scanningHint;
+      });
+      if (seconds <= 0) _scanCountdown?.cancel();
+    }
+
+    _scanCountdown = Timer.periodic(const Duration(seconds: 1), (_) => show());
+    show();
+  }
+
+  @override
+  void dispose() {
+    _scanCountdown?.cancel();
+    _bluetoothWatch?.cancel();
+    super.dispose();
   }
 
   Future<void> _openScanSettings() async {
@@ -222,7 +303,26 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     }
   }
 
+  Future<bool> _mayPair(dynamic device) async {
+    final ask = widget.onBeforePair;
+    final agreed = ask == null || await ask(context, device);
+    if (!mounted) return false;
+    if (!agreed) {
+      setState(() {
+        _selectedDevice = null;
+        _status = 'Not paired';
+        _scanHint = 'Nothing was cleared. Tap a ring to pair it.';
+      });
+    }
+    return agreed;
+  }
+
   Future<void> _connect(dynamic device) async {
+    if (_isConnecting || !await _mayPair(device)) return;
+    await _connectAgreed(device);
+  }
+
+  Future<void> _connectAgreed(dynamic device) async {
     if (_isConnecting) return;
     setState(() {
       _isConnecting = true;
@@ -263,7 +363,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     if (_isReconnecting || _isUnpairing) return;
     setState(() {
       _isReconnecting = true;
-      _status = 'Reconnecting to ${_pairedRing?.displayName ?? 'PRANA ring'}';
+      _status = 'Reconnecting to ${_pairedRing?.displayName ?? 'your ring'}';
     });
 
     final connected = await widget.onReconnectPaired();
@@ -271,7 +371,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     setState(() {
       _connected = connected;
       _status = connected
-          ? 'Connected to ${_pairedRing?.displayName ?? 'PRANA ring'}'
+          ? 'Connected to ${_pairedRing?.displayName ?? 'your ring'}'
           : 'Reconnect failed';
       _isReconnecting = false;
     });
@@ -301,28 +401,33 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     if (_isUnpairing || _isScanning) return;
     setState(() {
       _isUnpairing = true;
-      _status = 'Unpairing ${_pairedRing?.displayName ?? 'PRANA ring'}';
-      _scanHint = 'Waiting for PRANA unpair to finish';
+      _status = 'Unpairing ${_pairedRing?.displayName ?? 'your ring'}';
+      _scanHint = 'Waiting for the ring to unpair';
     });
 
-    final unpaired = await widget.onUnpair();
+    final unpaired = await widget.onUnpair(context);
     if (!mounted) return;
     setState(() {
       _isUnpairing = false;
-      if (unpaired) {
+      if (unpaired == null) {
+        _status = '${_pairedRing?.displayName ?? 'Your ring'} is paired';
+      } else if (unpaired) {
         _pairedRing = null;
         _connected = false;
         _selectedDevice = null;
         _devices = [];
-        _status = 'PRANA ring unpaired';
-        _scanHint = 'Scanning for available PRANA rings.';
+        // The next ring is not shown with this one's battery and firmware.
+        _basicInfo = null;
+        _vitals = RingVitals.empty();
+        _status = 'Ring unpaired';
+        _scanHint = 'Scanning for available rings.';
       } else {
         _status = 'Unpair failed';
-        _scanHint = 'Other PRANA rings stay hidden until unpair succeeds.';
+        _scanHint = 'Other rings stay hidden until unpair succeeds.';
       }
     });
 
-    if (unpaired) {
+    if (unpaired ?? false) {
       unawaited(_scan());
     }
   }
@@ -338,7 +443,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     // Bug 37: never the scan hint. With a ring paired the hint is "Unpair
     // this PRANA ring before scanning for another one." — which sat directly
     // under the heading, reading as an instruction about this screen. The
-    // "PRANA rings near me" section already explains unpairing. With no ring
+    // "Rings near me" section already explains unpairing. With no ring
     // paired the hint is the full "Keep the ring awake…" paragraph, which
     // the Nearby rings panel carries and which mono10 is not a style for.
     return '';
@@ -387,22 +492,11 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
   /// needs checking on a device before it is turned on, so until then the
   /// section says what to do instead of listing nothing.
   Future<void> _switchToRing(dynamic device) async {
-    final paired = _pairedRing;
-    if (paired == null) {
-      await _connect(device);
-      return;
-    }
-    final confirmed = await showVyanaConfirmDialog<bool>(
-      context: context,
-      title: 'Unpair ${paired.displayName} and connect to '
-          '${deviceLabel(device)}?',
-      message: 'Vyana pairs with one ring at a time.',
-      confirmLabel: 'Switch',
-    );
-    if (confirmed != true) return;
-    await _unpair();
-    if (!mounted) return;
-    await _connect(device);
+    // Asked while the old ring is still paired, so Cancel leaves it so.
+    if (!await _mayPair(device)) return;
+    if (_pairedRing != null) await _unpair();
+    if (!mounted || _pairedRing != null) return;
+    await _connectAgreed(device);
   }
 
   /// Bug 26: renaming lives beside the name it changes.
@@ -410,7 +504,9 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     final rename = widget.onRename;
     final paired = _pairedRing;
     if (rename == null || paired == null) return;
-    var edited = paired.displayName;
+    var edited = paired.kind.storesName
+        ? ringNameWithoutEnding(paired.displayName, paired.macAddress)
+        : paired.displayName;
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -457,6 +553,17 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
 
   Future<void> _syncConnectedDeviceDetails() async {
     try {
+      // The app's own sync is reading the ring's history by now, and a SVARA
+      // would have to be read all over again.
+      if (_pairedRing?.kind == RingKind.svara) {
+        final info = await widget.repo.probeConnectedBasicInfo();
+        if (!mounted || info == null) return;
+        setState(() {
+          _basicInfo = info;
+          _vitals = RingVitals(battery: info.batteryPower).merge(_vitals);
+        });
+        return;
+      }
       final result = await widget.repo.sync();
       if (!mounted) return;
       setState(() {
@@ -499,7 +606,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
                         Text(
                           // Bug 49 (2): Vyana is the app; the ring is PRANA.
                           _pairedRing == null
-                              ? 'PRANA rings'
+                              ? '${RingKind.allNames} rings'
                               : '${_pairedRing!.modelName} ring',
                           style: VyanaType.appBarSerif.copyWith(color: t.text),
                         ),
@@ -593,7 +700,8 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
               // ring card — rotated, with no box or background behind it.
               // Bug 37: the photo carries the mock's own 22 / 18 margins, so
               // the gap below it is not doubled.
-              if (_pairedRing != null)
+              // The photo is of a PRANA, with its ECG mark on it.
+              if (_pairedRing?.kind == RingKind.prana)
                 const _FloatingRingPhoto()
               else
                 const SizedBox(height: 16),
@@ -650,12 +758,12 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
 /// The reason is that the SDK may only handle one ring at a time, so a scan
 /// could disturb the live connection, the vitals stream or a sync. That has
 /// to be checked on real hardware, not reasoned about — so until someone
-/// does, "PRANA rings near me" explains how to switch rings instead of
+/// does, "Rings near me" explains how to switch rings instead of
 /// listing them. Flip this to true once the check passes; nothing else needs
 /// to change.
 const bool kScanWhilePairedVerified = false;
 
-/// "PRANA rings near me" (mock 16a), under the ring card.
+/// "Rings near me" (mock 16a), under the ring card.
 class _NearbyRings extends StatelessWidget {
   const _NearbyRings({
     required this.devices,
@@ -690,7 +798,7 @@ class _NearbyRings extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: MonoEyebrow('PRANA RINGS NEAR ME', size: 10.5),
+              child: MonoEyebrow('RINGS NEAR ME', size: 10.5),
             ),
             if (scanAllowed)
               BorderedPill(

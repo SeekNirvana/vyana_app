@@ -104,10 +104,16 @@ String? plausibleBloodPressure(String? text) {
   return text;
 }
 
+/// Marks a stored record from a ring that writes only what it measured.
+const String kPartialRecordKey = 'partial';
+
 /// A combined-vitals record where the sensor clearly had no skin contact:
 /// heart rate, SpO2 and HRV all read zero, or the temperature is impossibly
 /// low. Such records must be dropped whole — every field in them is garbage.
 bool isNoContactRecord(dynamic record) {
+  // SVARA stores its metrics on separate schedules, so one of its records can
+  // hold a temperature alone. It has already left out what it did not measure.
+  if (record is Map && record[kPartialRecordKey] == true) return false;
   final hr = readInt(record, const ['heartRate']) ?? 0;
   final spo2 = readInt(record, const ['bloodOxygen']) ?? 0;
   final hrv = readInt(record, const ['hrv']) ?? 0;
@@ -154,10 +160,11 @@ String? latestPlausibleBloodPressure(List<dynamic> records) {
   return null;
 }
 
-// ── Stress, derived from HRV ──────────────────────────────────────────────
-// The ring does not store a stress/"pressure" series, so we express stress the
+// ── Stress ────────────────────────────────────────────────────────────────
+// PRANA does not store a stress/"pressure" series, so we express stress the
 // way these rings compute it internally — inversely from HRV. This gives a
-// series that populates and refreshes whenever HRV syncs.
+// series that populates and refreshes whenever HRV syncs. SVARA stores its own
+// figure with each reading, and that one is used as it is.
 
 enum StressZone { calm, activated, stressed }
 
@@ -214,16 +221,30 @@ StressZone stressZoneForHrv(double hrv, {VitalReferenceRange? personalRange}) =>
       stressLevelForHrv(hrv, personalRange: personalRange),
     );
 
-/// Current stress index (0–100) derived from the latest plausible HRV in
-/// [records], or null when no usable HRV exists.
-double? latestStressFromHrv(
-  List<dynamic> records, {
-  VitalReferenceRange? personalRange,
-}) {
-  final hrv = latestPlausibleValue(records, const ['hrv'], validHrvValue);
-  return hrv == null
-      ? null
-      : stressLevelForHrv(hrv, personalRange: personalRange) * 100;
+/// The stress index (0–100) of one stored [record], or null without one.
+///
+/// A SVARA record has the ring's own figure or none. Its HRV is on another
+/// scale than PRANA's, so nothing is worked out from it.
+double? stressOfRecord(dynamic record) {
+  if (record is Map && record[kPartialRecordKey] == true) {
+    final own = readDouble(record, const ['stress']);
+    return own == null || own < 1 || own > 100 ? null : own;
+  }
+  final hrv = validHrvValue(readDouble(record, const ['hrv']));
+  return hrv == null ? null : stressLevelForHrv(hrv) * 100;
+}
+
+/// Current stress index (0–100): the newest one in [records], or null when
+/// none has one.
+double? latestStress(List<dynamic> records) {
+  final sorted = [...records]
+    ..sort((a, b) => (timestampOf(b) ?? 0).compareTo(timestampOf(a) ?? 0));
+  for (final record in sorted) {
+    if (isNoContactRecord(record)) continue;
+    final stress = stressOfRecord(record);
+    if (stress != null) return stress;
+  }
+  return null;
 }
 
 String stressZoneLabel(StressZone zone) {
@@ -1127,6 +1148,8 @@ class CapturedReading {
     required this.value,
     required this.text,
     required this.at,
+    this.from,
+    this.until,
   });
 
   final VitalsMetricKind kind;
@@ -1138,11 +1161,29 @@ class CapturedReading {
   final String text;
   final DateTime at;
 
+  /// When it was asked for, on a reading taken by hand.
+  final DateTime? from;
+
+  /// The latest time a ring's own record of it can have.
+  final DateTime? until;
+
+  CapturedReading takenBetween(DateTime? from, DateTime until) =>
+      CapturedReading(
+        kind: kind,
+        value: value,
+        text: text,
+        at: at,
+        from: from,
+        until: until,
+      );
+
   Map<String, Object> toJson() => {
         'kind': kind.name,
         'value': value,
         'text': text,
         'at': at.millisecondsSinceEpoch,
+        'from': ?from?.millisecondsSinceEpoch,
+        'until': ?until?.millisecondsSinceEpoch,
       };
 
   static CapturedReading? fromJson(Object? raw) {
@@ -1153,6 +1194,8 @@ class CapturedReading {
     final value = raw['value'];
     final text = raw['text'];
     final at = raw['at'];
+    final from = raw['from'];
+    final until = raw['until'];
     if (kind == null || value is! num || text is! String || at is! int) {
       return null;
     }
@@ -1161,9 +1204,29 @@ class CapturedReading {
       value: value.toDouble(),
       text: text,
       at: DateTime.fromMillisecondsSinceEpoch(at),
+      from: from is int ? DateTime.fromMillisecondsSinceEpoch(from) : null,
+      until: until is int ? DateTime.fromMillisecondsSinceEpoch(until) : null,
     );
   }
 }
+
+/// The vital that a measurement of [type] is about.
+VitalsMetricKind? metricMeasuredBy(
+  DeviceAppControlMeasureHealthDataType type,
+) =>
+    switch (type) {
+      DeviceAppControlMeasureHealthDataType.heartRate =>
+        VitalsMetricKind.heartRate,
+      DeviceAppControlMeasureHealthDataType.bloodOxygen => VitalsMetricKind.spo2,
+      DeviceAppControlMeasureHealthDataType.bloodPressure =>
+        VitalsMetricKind.bloodPressure,
+      DeviceAppControlMeasureHealthDataType.bodyTemperature =>
+        VitalsMetricKind.temperature,
+      DeviceAppControlMeasureHealthDataType.hrv => VitalsMetricKind.hrv,
+      DeviceAppControlMeasureHealthDataType.bloodGlucose =>
+        VitalsMetricKind.glucose,
+      _ => null,
+    };
 
 /// The reading in a measurement event from the ring, if it carries one
 /// that passes the same plausibility gates the screens use. Null when the
@@ -1173,7 +1236,7 @@ CapturedReading? capturedReadingFrom(
   DeviceAppControlMeasureHealthDataType type, {
   DateTime? at,
 }) {
-  final when = at ?? DateTime.now();
+  final when = at ?? readingTakenAt(map) ?? DateTime.now();
   CapturedReading whole(VitalsMetricKind kind, int v) => CapturedReading(
         kind: kind,
         value: v.toDouble(),
@@ -1234,25 +1297,58 @@ CapturedReading? capturedReadingFrom(
               text: v.toStringAsFixed(1),
               at: when,
             );
-    case DeviceAppControlMeasureHealthDataType.pressure:
-      final v =
-          liveDouble(map['deviceRealPressure'], const ['pressure', 'value']);
-      return v == null
-          ? null
-          : CapturedReading(
-              kind: VitalsMetricKind.stress,
-              value: v,
-              text: '${v.round()}',
-              at: when,
-            );
     default:
       return null;
   }
 }
 
+/// How long after a reading a PRANA's record of it can be dated.
+const Duration kSavedAfterReading = Duration(minutes: 1);
+
+/// Whether a record from [time] is the ring's own of a reading taken by hand
+/// at [at], asked for at [from] and over by [until]. One the ring took by
+/// itself shortly before or after is another reading. Without [from], from an
+/// older version, two minutes either way have to do.
+bool isRecordOfReading(
+  DateTime time, {
+  required DateTime? from,
+  required DateTime at,
+  required DateTime? until,
+}) =>
+    from == null
+        ? time.difference(at).inSeconds.abs() <= 120
+        : !time.isBefore(from.subtract(const Duration(seconds: 5))) &&
+            !time.isAfter(until ?? at.add(kSavedAfterReading));
+
+/// Item 151 (2): what the ring saved for a reading taken by hand, if it did.
+CapturedReading? savedReading(
+  RingHistory history,
+  VitalsMetricKind kind, {
+  required DateTime? from,
+  required DateTime at,
+  required DateTime? until,
+}) {
+  int distance(VitalHistoryPoint p) => p.time.difference(at).inSeconds.abs();
+  final saved = [
+    for (final point in vitalHistoryPoints(history, kind))
+      if (isRecordOfReading(point.time, from: from, at: at, until: until)) point,
+  ];
+  if (saved.isEmpty) return null;
+  final nearest = saved.reduce((a, b) => distance(b) <= distance(a) ? b : a);
+  return CapturedReading(
+    kind: kind,
+    value: nearest.value,
+    // As the list writes it, without the unit.
+    text: nearest.label.split(' ').first,
+    at: nearest.time,
+    from: from,
+    until: until,
+  );
+}
+
 /// The ring's stored points with the readings taken by hand added, for the
-/// list on a vital's screen. A hand reading the ring also stored (within
-/// two minutes) is not shown twice. Newest last, like the ring's points.
+/// list on a vital's screen. A hand reading the ring also stored is not shown
+/// twice. Newest last, like the ring's points.
 List<VitalHistoryPoint> withCapturedReadings(
   List<VitalHistoryPoint> points,
   Iterable<CapturedReading> readings, {
@@ -1261,7 +1357,8 @@ List<VitalHistoryPoint> withCapturedReadings(
   final extra = <VitalHistoryPoint>[
     for (final r in readings)
       if (!points.any(
-        (p) => p.time.difference(r.at).inSeconds.abs() <= 120,
+        (p) =>
+            isRecordOfReading(p.time, from: r.from, at: r.at, until: r.until),
       ))
         VitalHistoryPoint(
           time: r.at,

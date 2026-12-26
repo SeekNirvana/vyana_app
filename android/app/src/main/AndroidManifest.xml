@@ -34,7 +34,7 @@
          remoteMessaging went with it: nothing declares that type any more. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- Item 87: FOREGROUND_SERVICE_DATA_SYNC used to be declared here for
-         background_downloader's UIDTJobService, which flutter_gemma pulls in
+         background_downloader's UIDTJobService, which flutter_edge_ai pulls in
          transitively. Nothing in this app uses that downloader — the Nova
          model and the voice both install from a file we fetch ourselves — so
          the permission was being asked for a service that never starts.
@@ -132,7 +132,7 @@
             android:exported="false" />
 
         <!-- Item 87: background_downloader's dataSync service, which arrives
-             through flutter_gemma and is never started by this app. Removed
+             through flutter_edge_ai and is never started by this app. Removed
              so the manifest asks for nothing on its behalf. -->
         <service
             android:name="com.bbflight.background_downloader.UIDTJobService"

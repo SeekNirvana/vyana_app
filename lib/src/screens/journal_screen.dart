@@ -229,6 +229,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                     ],
                   ),
                 ),
+                const VoiceNotesCard(),
                 if (pattern != null)
                   PatternCard(
                     pattern: pattern,

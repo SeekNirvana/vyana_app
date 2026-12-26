@@ -56,6 +56,87 @@ For the dApp Store scheme:
 flutter run --flavor dappStore
 ```
 
+## Release (iOS / TestFlight)
+
+| | |
+|---|---|
+| Team | Seek Nirvana Ltd (`VJ9JM65S89`) |
+| App ID | `com.seeknirvana.vyana` |
+| Widget App ID | `com.seeknirvana.vyana.VyanaWidget` |
+| Scheme | `googlePlay` (builds `Release-googlePlay`) |
+
+1. Write the version from `pubspec.yaml` into the Xcode project. Archiving
+   without this step reuses whatever version was built last:
+
+   ```bash
+   flutter build ios --release --flavor googlePlay --config-only
+   ```
+
+2. Open `ios/Runner.xcworkspace`, choose the `googlePlay` scheme and
+   **Any iOS Device**, then **Product → Archive**.
+3. In the Organizer, choose **Distribute App → App Store Connect**.
+
+Until the team has a registered iPhone and the app group (see *Before
+archiving*), steps 1 and 2 cannot sign. Use this instead; it leaves out the
+widget and puts a signed archive in the Organizer, ready for step 3:
+
+```bash
+./scripts/archive-ios.sh
+```
+
+App Store Connect refuses a build number it already has for the same version, so
+raise the number after `+` in `pubspec.yaml` before another upload.
+
+### The team has to be in the archive
+
+"No team found" in the Organizer means `ApplicationProperties:Team` in the
+archive's `Info.plist` is empty, which happens when the archive was made without
+signing. Archive with the Seek Nirvana team selected, or set that key.
+
+### Bitcode
+
+The ring SDK's `RTKLEFoundation` and `RTKOTASDK` contain bitcode, which Apple
+rejects. The Runner target's **Strip Bitcode** phase removes it; keep that phase
+after **[CP] Embed Pods Frameworks**.
+
+### Music library string
+
+`NSAppleMusicUsageDescription` is there because the ring SDK's precompiled
+`DFUnits` references the music library. Vyana never uses it. Apple refused
+1.1.7 (15) without the string (ITMS-90683), by email after the upload:
+validation in Xcode does not catch this.
+
+### Before archiving
+
+- **Register an iPhone.** The team has no devices yet, and Xcode cannot sign an
+  archive for development without one. Connecting an iPhone to Xcode registers it.
+- **The widget's app group is not available yet.** A signed build that includes
+  the widget cannot be exported until it is. See
+  [`ios/VyanaWidget/SETUP.md`](../ios/VyanaWidget/SETUP.md).
+- **Decline Xcode's "Update to recommended settings".** It raises the minimum
+  from iOS 16 to iOS 17.
+
+### Capabilities
+
+The entitlements list only what the code uses: App Groups (widget data) and
+Increased Memory Limit (Nova's model). HealthKit, push notifications, iCloud and
+CloudKit are enabled on the App ID but left out on purpose, because nothing calls
+them. Vyana's notifications are local and need no push entitlement. Add an
+entitlement in the same change as the code that needs it.
+
+Encryption: App Store Connect asks about it for every build. Backups use AES-256
+and WalletConnect encrypts its messages to wallet apps, so answer from that. The
+app itself signs no transactions;
+`ITSAppUsesNonExemptEncryption` is deliberately not set.
+
+### Privacy manifests
+
+`ios/Runner/PrivacyInfo.xcprivacy` also covers pods that are linked into the app
+and ship no manifest of their own. When a plugin is added, check whether it uses
+one of Apple's required-reason APIs and list it there. The `Podfile` compiles out
+"always" location and saving to the photo library, which Vyana never uses and
+Apple would otherwise want purpose strings for.
+
 ## Release (Android)
 
 Vyana ships two product flavors:
@@ -142,40 +223,49 @@ pushed:
 git tag v1.1.5 && git push origin v1.1.5
 ```
 
-It attaches two APKs, their `SHA256SUMS.txt` and the R8 mapping files:
+It attaches two APKs, the Google Play bundle, their `SHA256SUMS.txt` and the R8 mapping files:
 
 | Artifact | Flavor | Signing |
 |---|---|---|
-| `vyana-<version>-generic-unsigned.apk` | `googlePlay` | none — sign it yourself before installing |
+| `vyana-<version>-generic.apk` | `googlePlay` | the Google Play upload key |
+| `vyana-<version>-googleplay.aab` | `googlePlay` | the Google Play upload key; upload this one in Play Console |
 | `vyana-<version>-solana-dappstore.apk` | `dappStore` | the dApp Store key, when the secrets below are set |
 
 Running the workflow by hand (**Actions → Release → Run workflow**) publishes a
 **prerelease** instead, so a dry run is never served as the current version.
 
-### Repository secrets for dApp Store signing
+### Repository secrets for signing
 
-Four, under **Settings → Secrets and variables → Actions → New repository
-secret**. Without them the workflow still runs and publishes, but the dApp
-Store APK comes out unsigned and says so in the release body.
+Eight, under **Settings → Secrets and variables → Actions → New repository
+secret**. Without the `GOOGLEPLAY_*` ones the workflow stops before building.
+Without the `DAPPSTORE_*` ones it still publishes, but the dApp Store APK comes
+out unsigned and says so in the release body.
 
 | Secret | Value |
 |---|---|
+| `GOOGLEPLAY_KEYSTORE_BASE64` | The Google Play keystore file, base64-encoded (see below) |
+| `GOOGLEPLAY_STORE_PASSWORD` | `googlePlayStorePassword` from `android/key.properties` |
+| `GOOGLEPLAY_KEY_PASSWORD` | `googlePlayKeyPassword` (the same password, for a PKCS12 keystore) |
+| `GOOGLEPLAY_KEY_ALIAS` | `googlePlayKeyAlias` (e.g. `vyana-googleplay`) |
 | `DAPPSTORE_KEYSTORE_BASE64` | The keystore file, base64-encoded (see below) |
 | `DAPPSTORE_STORE_PASSWORD` | `dappStoreStorePassword` from `android/key.properties` |
 | `DAPPSTORE_KEY_PASSWORD` | `dappStoreKeyPassword` |
 | `DAPPSTORE_KEY_ALIAS` | `dappStoreKeyAlias` (e.g. `vyana-dappstore`) |
 
-Encode the keystore as one line, with no trailing newline:
+Encode each keystore as one line, with no trailing newline:
 
 ```bash
+base64 -i android/keystores/vyana-googleplay.keystore | tr -d '\n' | pbcopy
 base64 -i android/keystores/vyana-dappstore.keystore | tr -d '\n' | pbcopy
 ```
 
-CI writes an `android/key.properties` holding **only** the `dappStore*` entries
-and deletes it afterwards. That is what makes the two builds differ:
+CI writes these into `android/key.properties` and deletes it afterwards.
 `app/build.gradle.kts` creates a signing config only for a flavor whose entries
-are filled in, so `googlePlay` has none and comes out unsigned. No build-file
-change is needed to tell them apart.
+are filled in.
+
+Play re-signs what it delivers with its own app signing key, so a phone that
+installed the GitHub APK cannot update to the Play version without uninstalling
+first, and the other way round.
 
 > Keep this key. The dApp Store, like Play, identifies the app by its signing
 > certificate — losing it means publishing a new listing rather than an update.

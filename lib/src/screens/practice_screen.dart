@@ -44,6 +44,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen> {
     // Bug 45: the same rule as Home, so "Suggested today" here and the card
     // on Home can never be two different practices.
     final suggestion = homeSuggestionFor(
+      tracksBody: ref.watch(
+        ringControllerProvider.select((c) => c.tracksBody),
+      ),
       intent: intent,
       state: state,
       readiness: dashboard.readinessScore,
@@ -720,7 +723,7 @@ class _CategoryControl extends StatelessWidget {
 
 /// Catalogue row: neutral grey icon (colour is reserved for what is yours),
 /// blurb, duration + guidance chips, and a pin glyph.
-class _CatalogueRow extends StatelessWidget {
+class _CatalogueRow extends ConsumerWidget {
   const _CatalogueRow({
     required this.activity,
     required this.pinned,
@@ -732,7 +735,7 @@ class _CatalogueRow extends StatelessWidget {
   final VoidCallback onPin;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = context.vyana;
     final guide = activity.id == kLucidDreamingId
         ? 'Arms wake capture'
@@ -782,7 +785,12 @@ class _CatalogueRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  activity.blurb,
+                  practiceBlurb(
+                    activity,
+                    tracksBody: ref.watch(
+                      ringControllerProvider.select((c) => c.tracksBody),
+                    ),
+                  ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: VyanaType.caption.copyWith(
@@ -1084,6 +1092,10 @@ class _ActivityDetailScreenState extends ConsumerState<ActivityDetailScreen> {
     final everDone = sessions.isNotEmpty;
     final category =
         kActivityCategories.firstWhere((c) => c.id == a.cat).eyebrow;
+    final tracksBody =
+        ref.watch(ringControllerProvider.select((c) => c.tracksBody));
+    final takesReadings =
+        ref.watch(ringControllerProvider.select((c) => c.takesReadings));
 
     return Scaffold(
       body: DecoratedBox(
@@ -1163,7 +1175,11 @@ class _ActivityDetailScreenState extends ConsumerState<ActivityDetailScreen> {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      a.blurb,
+                      practiceBlurb(
+                        a,
+                        tracksBody: tracksBody,
+                        takesReadings: takesReadings,
+                      ),
                       style: VyanaType.bodySm.copyWith(
                         color: t.textSec,
                         height: 1.5,
@@ -1180,11 +1196,15 @@ class _ActivityDetailScreenState extends ConsumerState<ActivityDetailScreen> {
                     // Open by default until the practice has been done once.
                     _HowItWorks(
                       activity: a,
-                      steps: howStepsFor(
-                        a,
-                        gymTracksSets: _tracksSets,
-                        onMyOwn: _onMyOwn,
-                        hasTarget: _target != null,
+                      steps: practiceSteps(
+                        howStepsFor(
+                          a,
+                          gymTracksSets: _tracksSets,
+                          onMyOwn: _onMyOwn,
+                          hasTarget: _target != null,
+                        ),
+                        tracksBody: tracksBody,
+                        takesReadings: takesReadings,
                       ),
                       accent: ac,
                       initiallyOpen: !everDone,
@@ -1229,9 +1249,12 @@ class _ActivityDetailScreenState extends ConsumerState<ActivityDetailScreen> {
                     rightSelected: _tracksSets,
                     // Bug 27: say what you get, not what to tap — the steps
                     // in "How it works" now cover the tapping.
-                    hint: _tracksSets
-                        ? 'Sets, rest times and heart-rate recovery'
-                        : 'Time and heart rate',
+                    hint: switch ((_tracksSets, takesReadings)) {
+                      (true, true) => 'Sets, rest times and heart-rate recovery',
+                      (true, false) => 'Sets and rest times',
+                      (false, true) => 'Time and heart rate',
+                      (false, false) => 'Just the time',
+                    },
                     onPick: (value) async {
                       setState(() => _tracksSets = value);
                       final prefs = await SharedPreferences.getInstance();
@@ -1249,8 +1272,8 @@ class _ActivityDetailScreenState extends ConsumerState<ActivityDetailScreen> {
                     rightLabel: 'On my own',
                     rightSelected: _onMyOwn,
                     hint: _onMyOwn
-                        ? 'Start and end. No voice or cues. The ring still '
-                            'measures how it helps.'
+                        ? 'Start and end. No voice or cues.'
+                            '${tracksBody ? ' The ring still measures how it helps.' : ''}'
                         // Item 89: the voice is Nova's, not the app's.
                         : "Nova's voice, pacer and cues lead the practice.",
                     onPick: (value) async {
@@ -2020,14 +2043,16 @@ class _ModeSwitch extends StatelessWidget {
 /// §5 (12a): "Your history" — three tiles for the last 30 days, then this
 /// activity's sessions newest first. Hidden when the practice has never been
 /// done, which the caller checks.
-class _ActivityHistory extends StatelessWidget {
+class _ActivityHistory extends ConsumerWidget {
   const _ActivityHistory({required this.activity, required this.sessions});
 
   final Activity activity;
   final List<SessionRow> sessions;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final takesReadings =
+        ref.watch(ringControllerProvider.select((c) => c.takesReadings));
     final cutoff = DateTime.now().subtract(const Duration(days: 30));
     final recent = [
       for (final s in sessions)
@@ -2071,11 +2096,13 @@ class _ActivityHistory extends StatelessWidget {
               label: 'TOTAL',
               value: minutesLabel(totalMinutes, seconds: totalSeconds),
             ),
-            const SizedBox(width: 8),
-            _HistoryTile(
-              label: 'AVG HR',
-              value: avgHr == null ? '—' : '$avgHr',
-            ),
+            if (takesReadings || avgHr != null) ...[
+              const SizedBox(width: 8),
+              _HistoryTile(
+                label: 'AVG HR',
+                value: avgHr == null ? '—' : '$avgHr',
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 12),

@@ -74,6 +74,9 @@ struct VyanaProvider: TimelineProvider {
   }
 }
 
+// home_widget on iOS drops any URL without a `homeWidget` query item, so the
+// links below carry one; Dart only looks at the host.
+
 // MARK: - Background helper (iOS 17 containerBackground / older fallback)
 
 private extension View {
@@ -82,7 +85,8 @@ private extension View {
     if #available(iOSApplicationExtension 17.0, *) {
       self.containerBackground(color, for: .widget)
     } else {
-      self.background(color)
+      // Before iOS 17 the system adds no content margins of its own.
+      self.padding().background(color)
     }
   }
 }
@@ -146,7 +150,7 @@ struct VyanaVitalsView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .vyanaBackground(vyanaBg)
-    .widgetURL(URL(string: "vyanawidget://open"))
+    .widgetURL(URL(string: "vyanawidget://open?homeWidget"))
   }
 }
 
@@ -176,7 +180,7 @@ struct VyanaMonitorView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .vyanaBackground(vyanaBg)
-    .widgetURL(URL(string: "vyanawidget://monitor"))
+    .widgetURL(URL(string: "vyanawidget://monitor?homeWidget"))
   }
 }
 

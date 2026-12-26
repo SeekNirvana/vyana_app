@@ -79,6 +79,7 @@ class GuideVoiceService extends ChangeNotifier {
   final AudioRouteService _ttsEngine = AudioRouteService.instance;
 
   Future<void>? _initFuture;
+  Future<void>? _firstPreload;
   Future<void>? _speakReadyFuture;
   bool _voiceResponsesEnabled = false;
   bool _isRecording = false;
@@ -198,7 +199,7 @@ class GuideVoiceService extends ChangeNotifier {
     unawaited(() async {
       try {
         if (_whisperReady) return;
-        await _preloadWhisperModel(notify: false);
+        await (_firstPreload = _preloadWhisperModel(notify: false));
       } catch (_) {
         // Surface via lastError / library UI without blocking app init.
       }
@@ -555,7 +556,10 @@ class GuideVoiceService extends ChangeNotifier {
       while (_speakQueue.isNotEmpty) {
         final chunk = _speakQueue.removeAt(0);
         try {
-          await NovaVoiceService.instance.speak(chunk);
+          await NovaVoiceService.instance.speak(
+            chunk,
+            next: _speakQueue.isEmpty ? null : _speakQueue.first,
+          );
         } on Object catch (error) {
           _lastError = NovaVoiceService.instance.lastError ??
               'Unable to speak: $error';
@@ -643,6 +647,40 @@ class GuideVoiceService extends ChangeNotifier {
 
     final size = await file.length();
     return size >= whisperMinimumBytes(_whisperModel);
+  }
+
+  /// Whether speech can be turned into words now. Does not start the
+  /// service, which would start the download.
+  static Future<bool> speechModelInstalled(GuideModelManager manager) async {
+    await manager.init();
+    final root = manager.storageDirectoryPath;
+    if (root == null || root.isEmpty) return false;
+    final saved = (await SharedPreferences.getInstance())
+        .getString(_whisperModelKey);
+    final model = WhisperModel.values.firstWhere(
+      (model) => model.name == saved,
+      orElse: () => WhisperModel.tiny,
+    );
+    final file =
+        File(p.join(root, 'voice', 'whisper', 'ggml-${model.modelName}.bin'));
+    return await file.exists() &&
+        await file.length() >= whisperMinimumBytes(model);
+  }
+
+  /// Gets the speech model, or waits for the download that is running.
+  Future<void> installSpeechModel() async {
+    await init();
+    try {
+      await _firstPreload;
+    } on Object catch (_) {/* tried again below */}
+    // Or one started from the guide library.
+    while (_isPreparingWhisperModel) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (!_whisperReady) await _preloadWhisperModel();
+    if (!_whisperReady) {
+      throw StateError(_lastError ?? 'The speech model is not ready.');
+    }
   }
 
   Future<bool> isWhisperModelReady() async {

@@ -50,6 +50,7 @@ class _VyanaShellState extends ConsumerState<VyanaShell>
     // live session, and since item 61 buying a ring is a browser handoff
     // to the website that touches no wallet at all.
     _listenForWidgetLaunch();
+    _listenToRing();
     // Item 108: on Android the weekly backup also runs from the background
     // service's heartbeat, which reaches this isolate every sync interval
     // while the service keeps the process alive, so a week passes without
@@ -105,6 +106,76 @@ class _VyanaShellState extends ConsumerState<VyanaShell>
     }
   }
 
+  /// What the ring and its mic have to say, on whichever screen is open.
+  void _listenToRing() {
+    _ringVoice.addListener(_openChatForRing);
+    _ringSubs
+      ..add(_ringVoice.notices.listen((notice) {
+        if (!mounted) return;
+        showVyanaSnackBar(
+          context,
+          message: notice.text,
+          icon: 'mic',
+          success: notice.success,
+          duration: Duration(seconds: notice.lasting ? 90 : 5),
+        );
+      }))
+      ..add(ref
+          .read(ringControllerProvider)
+          .repo
+          .pairingPrompts
+          .listen((state) {
+        final message = switch (state) {
+          SvaraPairing.requested =>
+            // Many phones ask with a notification only, and drop the request
+            // after 30 seconds.
+            'Your phone is asking to pair with the ring. Tap Pair. If you '
+                'do not see it, swipe down from the top for the notification.',
+          SvaraPairing.refused =>
+            'Not paired in Bluetooth settings, so the ring may disconnect now '
+                'and then. Tap Pair when your phone asks again.',
+          SvaraPairing.paired || SvaraPairing.notNeeded => null,
+        };
+        if (!mounted) return;
+        if (message == null) {
+          if (_pairingPromptShown) {
+            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          }
+          _pairingPromptShown = false;
+          return;
+        }
+        _pairingPromptShown = state == SvaraPairing.requested;
+        showVyanaSnackBar(
+          context,
+          message: message,
+          icon: 'bluetooth',
+          duration: Duration(seconds: _pairingPromptShown ? 28 : 8),
+        );
+      }));
+  }
+
+  late final RingVoiceController _ringVoice = ref.read(ringVoiceProvider);
+  final List<StreamSubscription<dynamic>> _ringSubs = [];
+  bool _pairingPromptShown = false;
+
+  /// A question for Nova opens her chat, unless it is open and takes it.
+  void _openChatForRing() {
+    final navigator = vyanaNavigatorKey.currentState;
+    if (_ringVoice.question == null ||
+        _ringVoice.openChats > 0 ||
+        navigator == null) {
+      return;
+    }
+    // Counted from now: the screen itself is built a frame later.
+    _ringVoice.openChats += 1;
+    unawaited(navigator.push<void>(
+      MaterialPageRoute(builder: (_) => const GuideChatScreen()),
+    ));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _ringVoice.openChats -= 1;
+    });
+  }
+
   void _handleWidgetUri(Uri? uri) {
     if (!mounted) return;
     if (!HomeWidgetService.instance.isMonitorAllUri(uri)) return;
@@ -132,6 +203,10 @@ class _VyanaShellState extends ConsumerState<VyanaShell>
   @override
   void dispose() {
     _widgetClickSub?.cancel();
+    _ringVoice.removeListener(_openChatForRing);
+    for (final sub in _ringSubs) {
+      sub.cancel();
+    }
     if (Platform.isAndroid) {
       FlutterForegroundTask.removeTaskDataCallback(_onServiceTick);
     }

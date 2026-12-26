@@ -134,8 +134,11 @@ const kHealthMonitoringApplyTimeout = Duration(seconds: 12);
 const kHealthMonitoringDefaultInterval = 15;
 const kHealthMonitoringPresetIntervals = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
 
-int clampHealthMonitoringInterval(int minutes) {
-  return minutes.clamp(kHealthMonitoringMinInterval, kHealthMonitoringMaxInterval);
+int clampHealthMonitoringInterval(
+  int minutes, {
+  int min = kHealthMonitoringMinInterval,
+}) {
+  return minutes.clamp(min, kHealthMonitoringMaxInterval);
 }
 
 /// App-side periodic ring sync interval (minutes).
@@ -588,10 +591,10 @@ String _firmwareFromParts(dynamic source) {
 
 /// The ring models Vyana ships, upper case. Bug 49: the screen title is
 /// built from this rather than from whatever the SDK puts in `deviceType` —
-/// which on this SDK is the device category "Ring", not a model. Extend it
-/// when the next model ships (Diagnostics logs the raw value, so the new
-/// one is known before then).
-const Set<String> kRingModels = {'PRANA'};
+/// which on this SDK is the device category "Ring", not a model.
+final Set<String> kRingModels = {
+  for (final kind in RingKind.values) kind.modelName,
+};
 
 class SavedPranaRing {
   const SavedPranaRing({
@@ -607,8 +610,24 @@ class SavedPranaRing {
     required this.firmwareVersion,
     required this.lastSeenAt,
     required this.lastConnectedAt,
+    this.kind = RingKind.prana,
+    this.tracksBody,
+    this.takesReadings,
+    this.hasMic,
   });
 
+  /// Which ring this is. One saved before v1.2.0 has no kind and is a PRANA.
+  final RingKind kind;
+
+  /// What the ring last said about [DeviceFeatureSnapshot.tracksBody]. Null
+  /// until it has said.
+  final bool? tracksBody;
+
+  /// The same for [DeviceFeatureSnapshot.takesReadings].
+  final bool? takesReadings;
+
+  /// Whether the ring last said it has a mic to use. Null until it has said.
+  final bool? hasMic;
   final String? name;
   final String? address;
   final String? macAddress;
@@ -622,31 +641,19 @@ class SavedPranaRing {
   final DateTime? lastSeenAt;
   final DateTime? lastConnectedAt;
 
-  String get displayName => _cleanText(name) ?? 'PRANA ring';
+  String get displayName => _cleanText(name) ?? kind.ringName;
 
-  /// The ring's model, for the screen title (bug 26) — read from the saved
-  /// ring rather than hard-coded, so a future model shows its own name. The
-  /// user's own rename ("Leena 03BE") is not a model, so the first word is
-  /// only used when it still looks like one.
-  ///
-  /// Bug 49: `deviceType` was trusted outright, and this SDK reports a device
-  /// *category* there — "Ring" — so the title became "Ring ring" for every
-  /// user and the fallback below was never reached. Only a value that matches
-  /// a model we actually ship is used; a raw SDK category never is.
-  String get modelName {
-    final type = _cleanText(deviceType);
-    if (type != null && kRingModels.contains(type.toUpperCase())) {
-      return type.toUpperCase();
-    }
-    final first = _cleanText(name)?.split(' ').first;
-    if (first != null &&
-        first.toUpperCase() == first &&
-        first.length > 2 &&
-        kRingModels.contains(first)) {
-      return first;
-    }
-    return 'PRANA';
-  }
+  /// The ring's model, for the screen title (bug 26). From the kind, never
+  /// from `deviceType`: bug 49, this SDK reports the category "Ring" there,
+  /// and the title became "Ring ring".
+  String get modelName => kind.modelName;
+
+  /// What tells this ring from another one.
+  RingIdentity get identity => RingIdentity(
+        kind: kind,
+        mac: macAddress,
+        handle: deviceIdentifier ?? address ?? macAddress,
+      );
 
   /// The raw `deviceType` the SDK reported, for Diagnostics (bug 49 (3)) —
   /// so the next model's value is known before it ships.
@@ -682,6 +689,10 @@ class SavedPranaRing {
     DeviceBasicSnapshot? basicInfo,
     RingVitals? vitals,
     SavedPranaRing? previous,
+    RingKind? kind,
+    bool? tracksBody,
+    bool? takesReadings,
+    bool? hasMic,
   }) {
     final now = DateTime.now();
     final address = _knownDeviceAddress(device);
@@ -697,11 +708,19 @@ class SavedPranaRing {
     final rssi = deviceRssi(device);
     final batteryStatus = deviceBatteryStatus(device, basicInfo);
     final firmware = deviceFirmware(device, basicInfo);
+    final ringKind =
+        kind ?? ringKindOf(device) ?? previous?.kind ?? RingKind.prana;
+    final name = _cleanText(deviceName(device));
 
     return SavedPranaRing(
-      name:
-          _cleanText(readAny(device, const ['name', 'deviceName'])) ??
-          previous?.name,
+      kind: ringKind,
+      tracksBody: tracksBody ?? previous?.tracksBody,
+      takesReadings: takesReadings ?? previous?.takesReadings,
+      hasMic: hasMic ?? previous?.hasMic,
+      // A name kept in the app is only ever changed there.
+      name: ringKind.storesName
+          ? name ?? previous?.name
+          : _cleanText(previous?.name) ?? name,
       address: address ?? previous?.address,
       macAddress: macAddress ?? previous?.macAddress,
       deviceIdentifier: deviceIdentifier ?? previous?.deviceIdentifier,
@@ -728,6 +747,10 @@ class SavedPranaRing {
 
   factory SavedPranaRing.fromJson(Map<String, dynamic> json) {
     return SavedPranaRing(
+      kind: RingKind.fromId(json['kind']),
+      tracksBody: json['tracksBody'] as bool?,
+      takesReadings: json['takesReadings'] as bool?,
+      hasMic: json['hasMic'] as bool?,
       name: _cleanText(json['name']),
       address: _cleanText(json['address']),
       macAddress: _cleanText(json['macAddress']),
@@ -745,6 +768,10 @@ class SavedPranaRing {
 
   Map<String, dynamic> toJson() {
     return {
+      'kind': kind.id,
+      if (tracksBody != null) 'tracksBody': tracksBody,
+      if (takesReadings != null) 'takesReadings': takesReadings,
+      if (hasMic != null) 'hasMic': hasMic,
       'name': name,
       'address': address,
       'macAddress': macAddress,
@@ -762,6 +789,7 @@ class SavedPranaRing {
 
   Map<String, dynamic> toDeviceMap() {
     return {
+      'kind': kind.id,
       if (name != null) 'name': name,
       if (macAddress != null) 'macAddress': macAddress,
       if (address != null) 'address': address,
@@ -773,6 +801,9 @@ class SavedPranaRing {
       if (firmwareVersion != null) 'firmwareVersion': firmwareVersion,
     };
   }
+
+  /// What the ring SDK needs to find this ring again.
+  SavedRing toSdkRing() => SavedRing.fromJson(toJson());
 
   SavedPranaRing copyWith({
     String? name,
@@ -789,6 +820,10 @@ class SavedPranaRing {
     DateTime? lastConnectedAt,
   }) {
     return SavedPranaRing(
+      kind: kind,
+      tracksBody: tracksBody,
+      takesReadings: takesReadings,
+      hasMic: hasMic,
       name: name ?? this.name,
       address: address ?? this.address,
       macAddress: macAddress ?? this.macAddress,
@@ -830,7 +865,7 @@ class SavedPranaRing {
 }
 
 class PranaRingStore {
-  static const _key = 'vyana.paired_prana_ring';
+  static const _key = kPairedRingKey;
 
   static Future<SavedPranaRing?> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -952,6 +987,23 @@ class DeviceFeatureSnapshot {
 
   bool supportsAny(Iterable<String> keys) => keys.any(supports);
 
+  /// Whether the ring follows the body through the day and night: HRV or
+  /// sleep. Readiness and every pattern are built on these. A ring's own
+  /// stress figure is not enough for them.
+  bool get tracksBody =>
+      supportsAny(const ['isSupportHRV', 'isSupportSleep']);
+
+  bool get countsSteps => supports('isSupportStep');
+
+  /// Whether the ring measures anything, if only when it is asked.
+  bool get takesReadings =>
+      tracksBody ||
+      supportsAny(const [
+        'isSupportHeartRate',
+        'isSupportBloodOxygen',
+        'isSupportTemperature',
+      ]);
+
   String toLogString() {
     final supportedKeys = flags.entries
         .where((entry) => entry.value)
@@ -1022,6 +1074,17 @@ class RingHistory {
   final List<dynamic> combined;
   final List<dynamic> invasive;
   final List<dynamic> sport;
+
+  /// Same history with only the records [keep] accepts.
+  RingHistory where(bool Function(dynamic record) keep) => RingHistory(
+        steps: steps.where(keep).toList(),
+        sleep: sleep.where(keep).toList(),
+        heartRate: heartRate.where(keep).toList(),
+        bloodPressure: bloodPressure.where(keep).toList(),
+        combined: combined.where(keep).toList(),
+        invasive: invasive.where(keep).toList(),
+        sport: sport.where(keep).toList(),
+      );
 
   /// Same history with [sleep] swapped in — used after an overnight sync
   /// that deliberately did not ask the ring for sleep (bug 19).
@@ -1308,22 +1371,17 @@ List<VitalHistoryPoint> vitalHistoryPoints(
         filter: validCholesterolValue,
       );
     case VitalsMetricKind.stress:
-      // The ring stores no stress series; derive it inversely from HRV so the
-      // chart populates and refreshes as HRV syncs (0 = calm … 100 = stressed).
-      return _pointsFromHistoryRecords(
-        history.combined,
-        const ['hrv'],
-        '',
-        filter: validHrvValue,
-      )
-          .map(
-            (p) => VitalHistoryPoint(
-              time: p.time,
-              value: stressLevelForHrv(p.value) * 100,
-              label: stressZoneLabel(stressZoneForHrv(p.value)),
+      // 0 = calm … 100 = stressed.
+      return [
+        for (final record in history.combined)
+          if ((timestampOf(record), stressOfRecord(record))
+              case (final int at, final double stress) when at > 0)
+            VitalHistoryPoint(
+              time: DateTime.fromMillisecondsSinceEpoch(at * 1000),
+              value: stress,
+              label: stressZoneLabel(stressZoneForLevel(stress / 100)),
             ),
-          )
-          .toList();
+      ]..sort((a, b) => a.time.compareTo(b.time));
     case VitalsMetricKind.sleep:
       return history.sleepNights
           .reversed
@@ -1379,11 +1437,15 @@ class RingSyncFeedback {
     required this.success,
     required this.recordCount,
     this.logSaved = true,
+    this.keepsHistory = true,
     this.errorMessage,
   });
 
   final bool success;
   final int recordCount;
+
+  /// Whether this ring has records to hand over at all.
+  final bool keepsHistory;
   final bool logSaved;
   final String? errorMessage;
 
@@ -1395,7 +1457,9 @@ class RingSyncFeedback {
       return 'Synced $recordCount records from your ring. Saving to the data log failed.';
     }
     if (recordCount == 0) {
-      return 'Ring synced — no new history records yet.';
+      return keepsHistory
+          ? 'Ring synced — no new history records yet.'
+          : 'Ring synced.';
     }
     return 'Synced $recordCount records from your ring.';
   }
@@ -1742,6 +1806,9 @@ class _SleepSessionBounds {
 
 const _sleepSectionMergeGapSeconds = 90 * 60;
 
+/// A stretch of sleep the ring gave no stage.
+const int kUnknownSleepType = 0;
+
 SleepStageBreakdown _breakdownFromSegments(List<SleepStageSegment> segments) {
   var deep = 0;
   var light = 0;
@@ -2042,15 +2109,13 @@ SleepVitalsSummary sleepVitalsForDays(
         dayList,
         filter: validTemperature,
       ),
-      // Stress is derived inversely from HRV (the ring stores no stress series).
       _sleepVitalSeries(
         'Stress',
         '',
         [history.combined],
-        const ['hrv'],
+        const [],
         dayList,
-        filter: validHrvValue,
-        transform: (hrv) => stressLevelForHrv(hrv) * 100,
+        valueOf: stressOfRecord,
       ),
       _sleepVitalSeries(
         'Glucose',
@@ -2088,25 +2153,30 @@ SleepVitalSeries _sleepVitalSeries(
   List<String> valueFields,
   List<SleepDaySummary> days, {
   double? Function(double?)? filter,
-  double Function(double)? transform,
+  double? Function(dynamic record)? valueOf,
 }) {
   final points = <SleepVitalPoint>[];
   for (final records in sources) {
     for (final record in records) {
       final timestamp = timestampOf(record);
-      final rawValue = readDouble(record, valueFields);
-      final value = filter == null ? rawValue : filter(rawValue);
+      final double? value;
+      if (valueOf != null) {
+        value = valueOf(record);
+      } else {
+        final rawValue = readDouble(record, valueFields);
+        final read = filter == null ? rawValue : filter(rawValue);
+        value = read == 0 ? null : read;
+      }
       if (timestamp == null ||
           timestamp <= 0 ||
           value == null ||
-          value == 0 ||
           !_timestampFallsInSleepDays(timestamp, days)) {
         continue;
       }
       points.add(
         SleepVitalPoint(
           time: DateTime.fromMillisecondsSinceEpoch(timestamp * 1000),
-          value: transform == null ? value : transform(value),
+          value: value,
         ),
       );
     }
@@ -2209,7 +2279,9 @@ List<SleepWaveSegment> _sleepWaveformSegments(
   for (final session in sessions) {
     if (session.segments.isNotEmpty) {
       segments.addAll(
-        session.segments.map(
+        // SVARA leaves some stages open. The chart shows those minutes as
+        // sleep without a stage, not as light sleep.
+        session.segments.where((s) => s.sleepType != kUnknownSleepType).map(
           (segment) => SleepWaveSegment(
             startTimeStamp: segment.startTimeStamp,
             endTimeStamp: segment.startTimeStamp + segment.durationSeconds,
@@ -2252,6 +2324,20 @@ List<SleepWaveSegment> _estimatedWaveformSegments(SleepSessionSummary session) {
     cursor = end;
   }
   return segments;
+}
+
+/// The plausible heart rate a live [event] carries, received at [now].
+///
+/// A SVARA says when it took the reading, and that is the time kept.
+HeartRateReading? liveHeartRateFrom(Map<dynamic, dynamic> event, DateTime now) {
+  final bpm =
+      plausibleHeartRate(
+        liveInt(event['deviceRealHeartRate'], const ['heartRate', 'value']),
+      ) ??
+      plausibleHeartRate(
+        readInt(event['deviceRealSport'], const ['heartRate']),
+      );
+  return bpm == null ? null : (at: readingTakenAt(event) ?? now, bpm: bpm);
 }
 
 class RingVitals {
@@ -2351,8 +2437,7 @@ class RingVitals {
       bloodPressure:
           latestPlausibleBloodPressure(history.bloodPressure) ??
           latestPlausibleBloodPressure(history.combined),
-      // No stress series on the ring; derive the current index from latest HRV.
-      pressure: latestStressFromHrv(history.combined),
+      pressure: latestStress(history.combined),
       sleepSummary: latestSleepDay == null
           ? null
           : durationText(latestSleepDay.breakdown.asleepSeconds),
@@ -2419,14 +2504,7 @@ class RingVitals {
       // (deviceRealSport) rather than as a standalone deviceRealHeartRate.
       // Gate every live value through plausibility so a loose-contact spike or
       // zero never overwrites a good reading.
-      heartRate:
-          plausibleHeartRate(
-            eventInt('deviceRealHeartRate', const ['heartRate', 'value']),
-          ) ??
-          plausibleHeartRate(
-            readInt(event['deviceRealSport'], const ['heartRate']),
-          ) ??
-          heartRate,
+      heartRate: liveHeartRateFrom(event, DateTime.now())?.bpm ?? heartRate,
       bloodOxygen:
           plausibleSpo2(
             eventInt('deviceRealBloodOxygen', const ['bloodOxygen', 'value']),
@@ -2452,9 +2530,8 @@ class RingVitals {
             pressureText(event['deviceRealBloodPressure']),
           ) ??
           bloodPressure,
-      pressure:
-          eventDouble('deviceRealPressure', const ['pressure', 'value']) ??
-          pressure,
+      // Never from a live event: it comes with the history.
+      pressure: pressure,
       sleepSummary: sleepSummary,
       bloodGlucose:
           plausibleGlucose(

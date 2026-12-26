@@ -21,7 +21,10 @@ void main() {
           'lib/src/state/ring_controller.dart',
         )).readAsStringSync();
 
-    final start = source.indexOf('Future<void> _persistHistoryToCache');
+    final start = source.indexOf(
+      'async {',
+      source.indexOf('Future<void> _saveHistory('),
+    );
     expect(start, greaterThan(-1), reason: 'the cache writer is gone');
     final body = source.substring(start, source.indexOf('\n  }', start));
     final code = body

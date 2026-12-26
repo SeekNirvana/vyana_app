@@ -5,6 +5,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/vyana_storage_service.dart';
+import 'ring_fields.dart';
 
 part 'db.g.dart';
 
@@ -454,11 +455,37 @@ class ChatMessages extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// What was said into a ring that has a mic. The sound is a WAV file beside
+/// the vault, found by [fileName]: the folder can move with an app update.
+@DataClassName('VoiceNoteRow')
+class VoiceNotes extends Table {
+  TextColumn get id => text()();
+
+  /// When it was said.
+  DateTimeColumn get recordedAt => dateTime()();
+  DateTimeColumn get createdAt => dateTime()();
+  IntColumn get durationMs => integer()();
+  TextColumn get fileName => text()();
+
+  /// `hold` for a hold of the ring's button, `ring` for a recording the ring
+  /// kept.
+  TextColumn get source => text()();
+
+  /// The ring's own id for one of its recordings, so that the same one copied
+  /// twice is one note.
+  TextColumn get ringRecordingId => text().nullable()();
+  TextColumn get transcript => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DriftDatabase(
   tables: [
     WeeklyPlans,
     ChatSessions,
     ChatMessages,
+    VoiceNotes,
     ActivitySessions,
     Samples,
     RoutePoints,
@@ -512,7 +539,7 @@ class VyanaDatabase extends _$VyanaDatabase {
   }
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -605,6 +632,10 @@ class VyanaDatabase extends _$VyanaDatabase {
           } on Object catch (_) {/* already exists */}
           try {
             await m.createTable(chatMessages);
+          } on Object catch (_) {/* already exists */}
+          // What is said into a ring with a mic. Empty on arrival.
+          try {
+            await m.createTable(voiceNotes);
           } on Object catch (_) {/* already exists */}
         },
         beforeOpen: (details) async {
@@ -1065,6 +1096,7 @@ class VyanaDatabase extends _$VyanaDatabase {
       _countRows(ecgRecordings),
       _countRows(patterns),
       _countRows(rawSdkEvents),
+      _countRows(voiceNotes),
     ]);
     return counts.fold<int>(0, (sum, n) => sum + n);
   }
@@ -1076,13 +1108,110 @@ class VyanaDatabase extends _$VyanaDatabase {
     return row?.read(expression) ?? 0;
   }
 
+  /// Whether anything on this phone was recorded by a ring, readings inside
+  /// practices included.
+  Future<bool> hasRingRecordedData() async {
+    if (await countRingRecordedRows() > 0) return true;
+    final row = await (select(samples)
+          ..where((t) => _hasRingReading(t))
+          ..limit(1))
+        .getSingleOrNull();
+    if (row != null) return true;
+    final summaries = await (select(activitySessions)
+          ..where((t) => t.summaryJson.isNotNull()))
+        .get();
+    return summaries.any((s) => summaryHasRingReadings(s.summaryJson));
+  }
+
+  Expression<bool> _hasRingReading($SamplesTable t) =>
+      t.heartRate.isNotNull() |
+      t.spo2.isNotNull() |
+      t.hrv.isNotNull() |
+      t.stressPressure.isNotNull() |
+      t.temperature.isNotNull() |
+      t.steps.isNotNull() |
+      t.ringDistance.isNotNull() |
+      t.ringCalories.isNotNull();
+
+  Future<int> countEcgRecordings() => _countRows(ecgRecordings);
+
+  Future<int> countVoiceNotes() => _countRows(voiceNotes);
+
+  // ── Voice notes ───────────────────────────────────────────────────────────
+
+  Future<void> insertVoiceNote({
+    required String id,
+    required DateTime recordedAt,
+    required int durationMs,
+    required String fileName,
+    required String source,
+    String? ringRecordingId,
+  }) =>
+      into(voiceNotes).insert(
+        VoiceNotesCompanion.insert(
+          id: id,
+          recordedAt: recordedAt,
+          createdAt: DateTime.now(),
+          durationMs: durationMs,
+          fileName: fileName,
+          source: source,
+          ringRecordingId: Value(ringRecordingId),
+        ),
+      );
+
+  Future<void> setVoiceNoteTranscript(String id, String transcript) =>
+      (update(voiceNotes)..where((t) => t.id.equals(id)))
+          .write(VoiceNotesCompanion(transcript: Value(transcript)));
+
+  Future<void> deleteVoiceNote(String id) =>
+      (delete(voiceNotes)..where((t) => t.id.equals(id))).go();
+
+  Future<VoiceNoteRow?> voiceNote(String id) =>
+      (select(voiceNotes)..where((t) => t.id.equals(id))).getSingleOrNull();
+
+  /// Newest first.
+  Future<List<VoiceNoteRow>> allVoiceNotes() => (select(voiceNotes)
+        ..orderBy([(t) => OrderingTerm.desc(t.recordedAt)]))
+      .get();
+
+  Stream<List<VoiceNoteRow>> watchVoiceNotes() => (select(voiceNotes)
+        ..orderBy([(t) => OrderingTerm.desc(t.recordedAt)]))
+      .watch();
+
   /// Erases what the ring recorded, and nothing the user wrote.
+  ///
+  /// Practices stay, with their time, route and distance; only what the ring
+  /// read during them goes. One transaction, so it is never half done, and
+  /// running it twice does no harm.
   Future<void> clearRingRecordedData() async {
-    await batch((b) {
-      b.deleteAll(ringHistoryCaches);
-      b.deleteAll(ecgRecordings);
-      b.deleteAll(patterns);
-      b.deleteAll(rawSdkEvents);
+    await transaction(() async {
+      await delete(ringHistoryCaches).go();
+      await delete(ecgRecordings).go();
+      await delete(patterns).go();
+      await delete(rawSdkEvents).go();
+      await delete(voiceNotes).go();
+      await update(samples).write(
+        const SamplesCompanion(
+          heartRate: Value(null),
+          spo2: Value(null),
+          hrv: Value(null),
+          stressPressure: Value(null),
+          temperature: Value(null),
+          steps: Value(null),
+          ringDistance: Value(null),
+          ringCalories: Value(null),
+          sourceQuality: Value(null),
+        ),
+      );
+      final sessions = await (select(activitySessions)
+            ..where((t) => t.summaryJson.isNotNull()))
+          .get();
+      for (final session in sessions) {
+        final kept = summaryWithoutRingReadings(session.summaryJson);
+        if (kept == session.summaryJson) continue;
+        await (update(activitySessions)..where((t) => t.id.equals(session.id)))
+            .write(ActivitySessionsCompanion(summaryJson: Value(kept)));
+      }
     });
   }
 

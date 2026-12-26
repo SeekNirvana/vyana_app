@@ -2,6 +2,7 @@ part of '../main.dart';
 
 class MeasurementPageSnapshot {
   const MeasurementPageSnapshot({
+    required this.kind,
     required this.connected,
     required this.busy,
     required this.activeMeasurement,
@@ -11,8 +12,12 @@ class MeasurementPageSnapshot {
     required this.features,
     required this.history,
     required this.vitals,
+    this.readings = const [],
   });
 
+  /// The readings taken by hand, which a ring may not store itself.
+  final List<CapturedReading> readings;
+  final RingKind kind;
   final bool connected;
   final bool busy;
   final String? activeMeasurement;
@@ -57,8 +62,14 @@ class MeasurementAction {
   final DeviceAppControlMeasureHealthDataType type;
   final IconData icon;
   final List<String> featureKeys;
+
+  /// Within a sentence. A name such as SpO2 or HRV keeps its capitals.
+  String get labelInSentence =>
+      label.contains(RegExp('.[A-Z]')) ? label : label.toLowerCase();
 }
 
+/// What a ring can be asked to measure now. Stress is not among them: it is
+/// worked out from HRV over a stretch of time, whatever a ring says it can do.
 const realtimeMeasurementActions = [
   MeasurementAction(
     'Heart rate',
@@ -91,12 +102,6 @@ const realtimeMeasurementActions = [
     ['isSupportStartHRVMeasurement', 'isSupportHRV'],
   ),
   MeasurementAction(
-    'Stress',
-    DeviceAppControlMeasureHealthDataType.pressure,
-    Icons.psychology,
-    ['isSupportStartPressureMeasurement', 'isSupportPressure'],
-  ),
-  MeasurementAction(
     'Glucose',
     DeviceAppControlMeasureHealthDataType.bloodGlucose,
     Icons.water_drop,
@@ -104,10 +109,45 @@ const realtimeMeasurementActions = [
   ),
 ];
 
+/// The readings a ring of [kind] can take now. A SVARA keeps HRV but cannot be
+/// asked for it, so only what it says it can start counts.
+List<MeasurementAction> measurementActionsFor(
+  DeviceFeatureSnapshot? features,
+  RingKind kind,
+) =>
+    [
+      if (features != null)
+        for (final action in realtimeMeasurementActions)
+          if (kind == RingKind.svara
+              ? features.supports(action.featureKeys.first)
+              : features.supportsAny(action.featureKeys))
+            action,
+    ];
+
+/// What Check vitals measures. A ring takes HRV and glucose by itself and a
+/// sync brings them, so those are measured only when asked for one at a time.
+const _checkedVitals = {
+  DeviceAppControlMeasureHealthDataType.heartRate,
+  DeviceAppControlMeasureHealthDataType.bloodOxygen,
+  DeviceAppControlMeasureHealthDataType.bloodPressure,
+  DeviceAppControlMeasureHealthDataType.bodyTemperature,
+};
+
+/// The readings of Check vitals that a ring of [kind] can take.
+List<MeasurementAction> checkVitalsActionsFor(
+  DeviceFeatureSnapshot? features,
+  RingKind kind,
+) =>
+    [
+      for (final action in measurementActionsFor(features, kind))
+        if (_checkedVitals.contains(action.type)) action,
+    ];
+
 class MeasurementsScreen extends StatelessWidget {
   const MeasurementsScreen({
     required this.snapshotListenable,
     required this.onMeasure,
+    required this.onCancel,
     required this.onStartEcg,
     required this.onStopEcg,
     required this.onGetEcgResult,
@@ -117,6 +157,7 @@ class MeasurementsScreen extends StatelessWidget {
 
   final ValueListenable<MeasurementPageSnapshot> snapshotListenable;
   final Future<void> Function(MeasurementAction action) onMeasure;
+  final Future<void> Function() onCancel;
   final Future<void> Function() onStartEcg;
   final Future<void> Function() onStopEcg;
   final Future<void> Function() onGetEcgResult;
@@ -128,11 +169,7 @@ class MeasurementsScreen extends StatelessWidget {
       valueListenable: snapshotListenable,
       builder: (context, snapshot, _) {
         final feature = snapshot.features;
-        final supportedActions = feature == null
-            ? const <MeasurementAction>[]
-            : realtimeMeasurementActions
-                  .where((action) => feature.supportsAny(action.featureKeys))
-                  .toList();
+        final supportedActions = measurementActionsFor(feature, snapshot.kind);
         final supportsEcg =
             feature?.supportsAny(const [
               'isSupportRealTimeECG',
@@ -179,6 +216,7 @@ class MeasurementsScreen extends StatelessWidget {
                         series: measurementSeriesFor(action, snapshot),
                         snapshot: snapshot,
                         onMeasure: onMeasure,
+                        onCancel: onCancel,
                       ),
                     ),
                   ),
@@ -246,6 +284,7 @@ class MeasurementSeriesCard extends StatelessWidget {
     required this.series,
     required this.snapshot,
     required this.onMeasure,
+    required this.onCancel,
     super.key,
   });
 
@@ -253,6 +292,7 @@ class MeasurementSeriesCard extends StatelessWidget {
   final MeasurementSeries series;
   final MeasurementPageSnapshot snapshot;
   final Future<void> Function(MeasurementAction action) onMeasure;
+  final Future<void> Function() onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -276,7 +316,11 @@ class MeasurementSeriesCard extends StatelessWidget {
                   ),
                 ),
                 FilledButton.icon(
-                  onPressed: canMeasure ? () => onMeasure(action) : null,
+                  onPressed: active
+                      ? onCancel
+                      : canMeasure
+                      ? () => onMeasure(action)
+                      : null,
                   icon: active
                       ? const SizedBox.square(
                           dimension: 16,
@@ -286,7 +330,7 @@ class MeasurementSeriesCard extends StatelessWidget {
                           ),
                         )
                       : const Icon(Icons.play_arrow),
-                  label: Text(active ? 'Running' : 'Test'),
+                  label: Text(active ? 'Cancel' : 'Test'),
                 ),
               ],
             ),
@@ -1195,6 +1239,31 @@ MeasurementSeries measurementSeriesFor(
   MeasurementAction action,
   MeasurementPageSnapshot snapshot,
 ) {
+  final series = _seriesWithLiveValue(action, snapshot);
+  final kind = metricMeasuredBy(action.type);
+  // While it measures, the newest value is the one coming in.
+  if (kind == null || snapshot.activeMeasurement == action.label) return series;
+  // Item 151 (2): otherwise the same readings as on the vital's own screen.
+  final points = withCapturedReadings(
+    vitalHistoryPoints(snapshot.history, kind),
+    snapshot.readings.where((r) => r.kind == kind),
+    unit: series.unit,
+  );
+  if (points.isEmpty) return series;
+  return MeasurementSeries(
+    points: [
+      for (final p in points)
+        MeasurementSeriesPoint(time: p.time, value: p.value, label: p.label),
+    ],
+    latestText: points.last.label.split(' ').first,
+    unit: series.unit,
+  );
+}
+
+MeasurementSeries _seriesWithLiveValue(
+  MeasurementAction action,
+  MeasurementPageSnapshot snapshot,
+) {
   switch (action.type) {
     case DeviceAppControlMeasureHealthDataType.heartRate:
       final points = [
@@ -1264,31 +1333,6 @@ MeasurementSeries measurementSeriesFor(
         points: points,
         latestText: valueOrDash(snapshot.vitals.hrv),
         unit: 'ms',
-      );
-    case DeviceAppControlMeasureHealthDataType.pressure:
-      // The ring stores no native stress series, so derive one from the HRV
-      // history the same way the current value is derived (stress-from-HRV).
-      // This is why Stress previously showed only the latest point.
-      final hrvPoints = _pointsFromRecords(
-        snapshot.history.combined,
-        const ['hrv'],
-        '',
-        filter: validHrvValue,
-      );
-      final points = [
-        for (final point in hrvPoints)
-          MeasurementSeriesPoint(
-            time: point.time,
-            value: stressLevelForHrv(point.value) * 100,
-            label: stressZoneLabel(stressZoneForHrv(point.value)),
-          ),
-        if (snapshot.vitals.pressure != null)
-          _livePoint(snapshot.vitals.pressure!, ''),
-      ];
-      return MeasurementSeries(
-        points: points,
-        latestText: doubleOrDash(snapshot.vitals.pressure, 1),
-        unit: '',
       );
     case DeviceAppControlMeasureHealthDataType.bloodGlucose:
       final points = [

@@ -1,7 +1,11 @@
 part of '../main.dart';
 
+/// Sends every command to whichever ring is paired. The SDK keeps the two
+/// kinds apart and runs only one of them.
 class RingRepository {
-  final VyanaSdk _plugin = VyanaSdk();
+  RingRepository({RingManager? manager}) : _plugin = manager ?? RingManager();
+
+  final RingManager _plugin;
   static const MethodChannel _permissionChannel = MethodChannel(
     'vyana/permissions',
   );
@@ -9,12 +13,51 @@ class RingRepository {
     'vyana/ring_device',
   );
 
-  Future<void> initialize(void Function(dynamic event) onEvent) async {
-    await _plugin.initPlugin(isReconnectEnable: true, isLogEnable: true);
-    _plugin.onListening(onEvent);
+  /// [savedRing] decides which ring's SDK is started. This does not connect.
+  Future<void> initialize(
+    void Function(dynamic event) onEvent, {
+    SavedPranaRing? savedRing,
+  }) async {
+    await _plugin.initialize(
+      savedRing: savedRing?.toSdkRing(),
+      isLogEnable: true,
+    );
+    _plugin.onListening((event) => onEvent(_withRingKind(event)));
   }
 
-  String get sdkVersion => _plugin.getPluginVersion();
+  /// The ring being talked to, from the moment connecting to it begins.
+  RingKind get activeKind =>
+      _plugin.voice == null ? RingKind.prana : RingKind.svara;
+
+  /// The SDK reports a connected ring without saying which kind it is.
+  dynamic _withRingKind(dynamic event) {
+    if (event is! Map) return event;
+    final device = event[NativeEventType.deviceInfo];
+    if (device is! Map) return event;
+    return {
+      ...event,
+      NativeEventType.deviceInfo: {
+        for (final MapEntry(:key, :value) in device.entries)
+          // The maker's name for it, which nobody has seen.
+          if (key != 'name' || activeKind.storesName) key: value,
+        'kind': activeKind.id,
+      },
+    };
+  }
+
+  /// Hold to talk and the ring's own recordings, on a ring with a mic.
+  RingVoice? get voice => _plugin.voice;
+
+  RingCapabilities get capabilities => _plugin.capabilities;
+
+  /// Android asks to pair a SVARA in system Bluetooth just after connecting.
+  Stream<SvaraPairing> get pairingPrompts => _plugin.pairingPrompts;
+
+  /// How long a scan started now would wait first. Android allows an app only
+  /// a few scan starts in half a minute.
+  Duration get scanDelay => _plugin.scanDelay;
+
+  String get sdkVersion => _plugin.sdkVersion;
 
   Future<bool> isConnected() async {
     final state = await bluetoothState();
@@ -91,12 +134,13 @@ class RingRepository {
 
   Future<List<dynamic>> scanDevices({int seconds = 6}) async {
     final devices = await _plugin.scanDevice(time: seconds);
-    final list = List<dynamic>.from(devices ?? const []);
+    final list = List<dynamic>.from(devices);
     list.sort((a, b) => deviceRssi(b).compareTo(deviceRssi(a)));
     return list;
   }
 
   Future<bool> connect(dynamic device) async {
+    if (ringKindOf(device) == RingKind.svara) return _connectSvara(device);
     if (await isConnected()) return true;
 
     final stateReady = _waitForConnected(timeout: const Duration(seconds: 12));
@@ -112,6 +156,64 @@ class RingRepository {
     await sdkResult;
     return isConnected();
   }
+
+  Future<bool> _connectSvara(dynamic device) async {
+    if (device is! DiscoveredRing) return false;
+    try {
+      return await _plugin
+          .connectDevice(device)
+          .timeout(_svaraConnectTimeout, onTimeout: () => false);
+    } on Object catch (error) {
+      debugPrint('RING_CONNECT_FAILED $error');
+      return false;
+    }
+  }
+
+  static const _svaraConnectTimeout = Duration(seconds: 60);
+
+  /// Connects to the saved [ring] by its address, without a scan for a PRANA.
+  /// SVARA's own SDK looks for its ring. The limits are longer than the SDK's
+  /// own, so they only end a call that never answers.
+  Future<bool> reconnect(SavedPranaRing ring) async {
+    try {
+      return await _plugin.reconnect(ring.toSdkRing()).timeout(
+            ring.kind == RingKind.svara
+                ? _svaraConnectTimeout
+                : const Duration(seconds: 25),
+            onTimeout: () => false,
+          );
+    } on Object catch (error) {
+      debugPrint('RING_RECONNECT_FAILED $error');
+      return false;
+    }
+  }
+
+  /// Tells the SDK that the connected PRANA is the paired ring, when it got
+  /// connected some other way than [connect]: by itself, or because system
+  /// Bluetooth already had it. Until then a scan would look for every kind.
+  Future<void> adopt(SavedPranaRing ring) async {
+    if (ring.kind != RingKind.prana || _plugin.pairedKind != null) return;
+    await reconnect(ring);
+  }
+
+  /// Back to no ring paired, whether or not the ring answers.
+  Future<void> forget() async {
+    try {
+      await _plugin.forget().timeout(const Duration(seconds: 30));
+    } on Object catch (error) {
+      debugPrint('RING_FORGET_FAILED $error');
+    }
+  }
+
+  /// The connected ring's own MAC address, or null when it does not say.
+  Future<String?> connectedRingMac() => _safePluginCall<String?>(() async {
+        final response = await _plugin
+            .queryDeviceMacAddress()
+            .timeout(const Duration(seconds: 3));
+        return response?.statusCode == PluginState.succeed
+            ? response?.data
+            : null;
+      });
 
   Future<bool> _waitForConnected({
     required Duration timeout,
@@ -130,20 +232,14 @@ class RingRepository {
     return disconnected == true;
   }
 
-  Future<bool> unpair() async {
-    if (await isConnected()) {
-      final disconnected = await disconnect();
-      if (!disconnected) return false;
-    }
-
+  Future<RingUnpairResult> unpair() async {
     try {
-      await _plugin.resetBond();
-      return true;
+      return await _plugin.unpair();
     } on MissingPluginException {
-      return true;
+      return const RingUnpairResult(unpaired: true);
     } on Object catch (error) {
-      debugPrint('PRANA_UNPAIR_FAILED $error');
-      return false;
+      debugPrint('RING_UNPAIR_FAILED $error');
+      return const RingUnpairResult(unpaired: false);
     }
   }
 
@@ -179,6 +275,19 @@ class RingRepository {
           'isSupportBloodFat',
         ]) ??
         true;
+    if (activeKind == RingKind.svara) {
+      final history = await _svaraHistory();
+      debugPrint('RING_VOICE holdToTalk=${capabilities.holdToTalk} '
+          'recordings=${capabilities.ringRecordings}');
+      debugPrint('RING_HISTORY records=${history.totalRecords}');
+      return RingSyncResult(
+        basicInfo: basic,
+        features: features,
+        history: history,
+        vitals: RingVitals.fromHistory(history, basic),
+      );
+    }
+
     final history = RingHistory(
       steps: await _queryHistorySafely(HealthDataType.step, 'steps'),
       sleep: await _queryHistorySafely(
@@ -221,6 +330,30 @@ class RingRepository {
     );
   }
 
+  /// SVARA's seven days. Every type comes from one read, so if any of them
+  /// failed the read did, and this throws: what is stored must stay, and an
+  /// empty answer would replace it.
+  Future<RingHistory> _svaraHistory() async {
+    Future<List<dynamic>> records(int type) async {
+      final response = await _plugin.queryDeviceHealthData(type);
+      return switch (response?.statusCode) {
+        PluginState.succeed => List<dynamic>.from(response?.data ?? const []),
+        PluginState.unavailable => const [],
+        _ => throw StateError('The ring did not hand over its history.'),
+      };
+    }
+
+    return RingHistory(
+      steps: await records(HealthDataType.step),
+      sleep: await records(HealthDataType.sleep),
+      heartRate: await records(HealthDataType.heartRate),
+      combined: await records(HealthDataType.combinedData),
+      bloodPressure: const [],
+      invasive: const [],
+      sport: const [],
+    );
+  }
+
   /// Fetches the capability bitmap, retrying when it comes back empty.
   ///
   /// Android answers from a live `isSupportFunction` query, but iOS derives the
@@ -244,7 +377,17 @@ class RingRepository {
     // often because the ring was auto-reconnected without a fresh scan. Refresh
     // advertisement data with a short scan and re-query before giving up.
     var snapshot = await query();
+    if (snapshot != null) {
+      final has = [
+        for (final MapEntry(:key, :value) in snapshot.flags.entries)
+          if (value) key.replaceFirst('isSupport', ''),
+      ];
+      debugPrint('RING_FEATURES ${has.join(',')}');
+    }
     if (snapshot != null || !Platform.isIOS) return snapshot;
+    // SVARA answers from the ring itself, and with no ring paired a scan
+    // would start the other kind's SDK beside a connected PRANA.
+    if (_plugin.pairedKind?.name != RingKind.prana.id) return null;
 
     debugPrint('RING_FEATURES empty on iOS, refreshing via scan');
     await _safePluginCall(() => _plugin.scanDevice(time: 3));
@@ -283,7 +426,11 @@ class RingRepository {
     required bool enabled,
     required int intervalMinutes,
   }) async {
-    final interval = clampHealthMonitoringInterval(intervalMinutes);
+    final kind = activeKind;
+    final interval = clampHealthMonitoringInterval(
+      intervalMinutes,
+      min: kind.monitoringMinMinutes,
+    );
     final response = await _safePluginCall(() {
       // The SDK call never returns when the ring does not answer — the
       // basic-info query has carried a timeout for that reason since v1.0,
@@ -296,7 +443,9 @@ class RingRepository {
             isEnable: enabled,
             interval: interval,
           )
-          .timeout(kHealthMonitoringApplyTimeout);
+          // SVARA has a schedule for each metric, and confirms them in turn.
+          .timeout(kHealthMonitoringApplyTimeout *
+              (kind == RingKind.svara ? 3 : 1));
     });
 
     final code = readInt(response, const ['statusCode', 'code']);
@@ -311,7 +460,9 @@ class RingRepository {
             : 'Ring confirmed · monitoring off'
         : response == null
             ? 'Ring did not respond. Stay close and try again.'
-            : _statusMessage(response, 'Health monitoring updated');
+            : code == PluginState.unavailable
+                ? 'This ring does not measure on its own.'
+                : _statusMessage(response, 'Health monitoring updated');
 
     return HealthMonitoringApplyResult(
       successful: successful,
@@ -376,6 +527,16 @@ class RingRepository {
       );
     }
 
+    // The native call speaks PRANA's protocol, and must never reach another
+    // ring.
+    if (!activeKind.storesName) {
+      return RingNameUpdateResult(
+        successful: false,
+        name: cleanName,
+        message: 'Ring does not support BLE name changes',
+      );
+    }
+
     final response = await _safePluginCall<Map<dynamic, dynamic>>(() async {
       final payload = await _deviceChannel.invokeMapMethod<String, dynamic>(
         'setDeviceName',
@@ -413,17 +574,15 @@ class RingRepository {
     );
   }
 
-  Future<String> measure(
+  /// Starts or stops a reading. Whether the ring took the command.
+  Future<bool> measure(
     DeviceAppControlMeasureHealthDataType type,
     bool isEnable,
   ) async {
     final response = await _safePluginCall(() {
       return _plugin.appControlMeasureHealthData(isEnable, type);
     });
-    return _statusMessage(
-      response,
-      '${measureTypeLabel(type)} measurement started',
-    );
+    return response?.statusCode == PluginState.succeed;
   }
 
   // ── Activity sessions (Sadhana) ──────────────────────────────────────────

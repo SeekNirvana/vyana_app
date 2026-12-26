@@ -51,6 +51,10 @@ class SessionController extends ChangeNotifier {
   DateTime? _forgottenSnoozedUntil;
   int _sampleCount = 0;
   int? _heartRate;
+
+  /// For a ring that takes repeated readings: each one, with its own time.
+  /// Null with a ring that streams, whose last value is always a live one.
+  PracticeHeartRate? _readings;
   final List<int> _hrSeries = [];
   // Item 137: every reading of the session, for the report. _hrSeries keeps
   // only the last 240 (4 minutes), for the live graph.
@@ -307,7 +311,21 @@ class SessionController extends ChangeNotifier {
     _notify();
   }
   int get sampleCount => _sampleCount;
-  int? get heartRate => _heartRate;
+  /// Whether the ring can give this practice a heart rate at all.
+  bool get hasHeartRate => _ring.takesReadings || _heartRate != null;
+
+  /// The live heart rate, or null when the last reading is too old to be one.
+  int? get heartRate {
+    final readings = _readings;
+    return readings == null ? _heartRate : readings.liveAt(DateTime.now());
+  }
+
+  /// The last reading and its age, once it is no longer live.
+  ({int bpm, Duration age})? get staleHeartRate {
+    final last = _readings?.last;
+    final age = _readings?.staleAgeAt(DateTime.now());
+    return last == null || age == null ? null : (bpm: last.bpm, age: age);
+  }
   List<int> get hrSeries => List.unmodifiable(_hrSeries);
 
   /// The person's age for heart-rate zones (item 137); null when not set.
@@ -397,6 +415,7 @@ class SessionController extends ChangeNotifier {
     _pausedAt = null;
     _sampleCount = 0;
     _heartRate = null;
+    _readings = _startReadings();
     _hrSeries.clear();
     _hrAll.clear();
     _lastSummary = null;
@@ -410,6 +429,7 @@ class SessionController extends ChangeNotifier {
     _gpsState = activity.gps ? GpsState.searching : GpsState.notUsed;
     _elevation = activity.gps ? ElevationTracker() : null;
     _startSteps = ring.vitals.steps;
+    _lastTotal = null;
     _sessionSteps = null;
     _lastKmAnnounced = 0;
     _gradeRefDist = null;
@@ -438,7 +458,7 @@ class SessionController extends ChangeNotifier {
     // Item 142: a ring-off practice never puts the ring in sport mode.
     if (ring.isConnected && !isRingOffPractice(activity)) {
       unawaited(ring.repo.startSport(sportType));
-      unawaited(ring.repo.setRealtimeData(true));
+      unawaited(_setRingLive(true));
     }
     if (activity.gps) {
       unawaited(_startLocation(id));
@@ -542,15 +562,24 @@ class SessionController extends ChangeNotifier {
     // ring's cumulative daily total was ever stored. The session's own count
     // is end − start.
     final steps = v.steps;
-    if (steps != null) {
+    // Item 142: with the ring off, the last reading it gave is not this
+    // session's; a ring-off practice records the clock and nothing else.
+    final ringOff = isRingOffPractice(_activity);
+    final readings = _readings;
+    if (readings != null) {
+      if (!ringOff) {
+        _keepRingLive();
+        _countSteps(_ring.lastStepTotal);
+      }
+    } else if (steps != null) {
       _startSteps ??= steps;
       final delta = steps - _startSteps!;
       if (delta >= 0) _sessionSteps = delta;
     }
-    // Item 142: with the ring off, the last reading it gave is not this
-    // session's; a ring-off practice records the clock and nothing else.
-    final ringOff = isRingOffPractice(_activity);
-    if (v.heartRate != null && !ringOff) {
+    HeartRateReading? newReading;
+    if (readings != null) {
+      if (!ringOff) newReading = _takeReading(readings);
+    } else if (v.heartRate != null && !ringOff) {
       _heartRate = v.heartRate;
       _hrSeries.add(v.heartRate!);
       if (_hrSeries.length > 240) _hrSeries.removeAt(0);
@@ -574,15 +603,17 @@ class SessionController extends ChangeNotifier {
     if (id != null && !ringOff) {
       unawaited(_db.addSample(
         sessionId: id,
-        timestamp: DateTime.now(),
-        heartRate: v.heartRate,
-        spo2: v.bloodOxygen,
-        hrv: v.hrv,
-        temperature: v.temperature,
-        steps: v.steps,
-        ringDistance: v.distanceMeters,
-        ringCalories: v.calories,
-        stressPressure: v.pressure,
+        timestamp: newReading?.at ?? DateTime.now(),
+        heartRate: readings == null ? v.heartRate : newReading?.bpm,
+        // The last known values, which are only this second's when the ring
+        // streams. The others are in the ring's own history, with their times.
+        spo2: readings == null ? v.bloodOxygen : null,
+        hrv: readings == null ? v.hrv : null,
+        temperature: readings == null ? v.temperature : null,
+        steps: readings == null ? v.steps : _lastTotal?.steps,
+        ringDistance: readings == null ? v.distanceMeters : null,
+        ringCalories: readings == null ? v.calories : null,
+        stressPressure: readings == null ? v.pressure : null,
         gpsLat: _lastPoint?.lat,
         gpsLng: _lastPoint?.lng,
         gpsSpeed: _currentSpeed,
@@ -592,6 +623,42 @@ class SessionController extends ChangeNotifier {
     }
     _notify();
   }
+
+  /// The ring's newest reading, if it is one this practice does not have yet.
+  /// Also settles what counts as live now.
+  HeartRateReading? _takeReading(PracticeHeartRate readings) {
+    final latest = _ring.lastHeartRate;
+    final startedAt = _startedAt;
+    final isNew = latest != null &&
+        startedAt != null &&
+        !latest.at.isBefore(startedAt) &&
+        readings.add(latest);
+    _heartRate = readings.liveAt(DateTime.now());
+    if (!isNew) return null;
+    _hrSeries.add(latest.bpm);
+    if (_hrSeries.length > 240) _hrSeries.removeAt(0);
+    _hrAll.add(latest.bpm);
+    return latest;
+  }
+
+  PracticeHeartRate? _startReadings() => _ring.ringKind.streamsHeartRate
+      ? null
+      : (PracticeHeartRate()..seed(_ring.lastHeartRate));
+
+  static List<HeartRateReading> _readingsIn(List<SampleRow> samples) => [
+        for (final sample in samples)
+          if (sample.heartRate case final bpm?) (at: sample.timestamp, bpm: bpm),
+      ];
+
+  /// Seconds in each zone, for a ring that takes repeated readings.
+  List<int>? _liveZones(List<HeartRateReading>? readings, DateTime end) =>
+      readings == null
+          ? null
+          : liveZoneSeconds(
+              readings,
+              end: end,
+              zoneOf: (bpm) => hrZoneIndex(bpm, age: userAge),
+            );
 
   /// Speaks a care cue on sustained steep climbs and descents (≥8% grade over
   /// ~80 m), at most once every three minutes.
@@ -644,7 +711,10 @@ class SessionController extends ChangeNotifier {
     } else {
       // Indoor and strength sessions get a short zone-matched encouragement.
       final zone = hrZoneIndex(_heartRate, age: userAge);
-      parts.add(zone >= 3
+      parts.add(zone < 0 && _readings != null
+          // No live reading, so nothing to say about effort.
+          ? 'Keep going at your own pace.'
+          : zone >= 3
           ? 'Working hard — stay smooth.'
           : zone >= 2
               ? 'Strong rhythm — keep it here.'
@@ -764,6 +834,11 @@ class SessionController extends ChangeNotifier {
       _hrSeries.removeRange(0, _hrSeries.length - 240);
     }
 
+    _readings = _startReadings();
+    if (_readings case final readings?) {
+      _readingsIn(existing).forEach(readings.add);
+    }
+
     final route = await _db.routeFor(row.id);
     _route
       ..clear()
@@ -788,12 +863,13 @@ class SessionController extends ChangeNotifier {
     ring.setSessionActive(true);
     ring.sessionEventSink = _onRawEvent;
     _startSteps = ring.vitals.steps;
+    _lastTotal = null;
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     _notify();
 
     if (ring.isConnected && !isRingOffPractice(activity)) {
       unawaited(ring.repo.startSport(sportTypeCodeForRing(activity.ring)));
-      unawaited(ring.repo.setRealtimeData(true));
+      unawaited(_setRingLive(true));
     }
     if (activity.gps) unawaited(_startLocation(row.id));
     return null;
@@ -837,7 +913,10 @@ class SessionController extends ChangeNotifier {
       'avgHr': hr.avg,
       'maxHr': hr.max,
       'minHr': hr.min,
-      'zones': hr.zones,
+      'zones': (_ring.ringKind.streamsHeartRate
+              ? null
+              : _liveZones(_readingsIn(samples), endedAt)) ??
+          hr.zones,
       'recovery': hr.recovery,
       'distanceMeters': distance.round(),
       'elevationGain': 0,
@@ -864,6 +943,8 @@ class SessionController extends ChangeNotifier {
     final a = _activity;
     if (a != null && _ring.isConnected && !isRingOffPractice(a)) {
       await _ring.repo.pauseSport(sportTypeCodeForRing(a.ring));
+      // Its light is on for each reading it is asked for.
+      if (_readings != null) await _setRingLive(false);
     }
     _notify();
   }
@@ -879,9 +960,63 @@ class SessionController extends ChangeNotifier {
     final a = _activity;
     if (a != null && _ring.isConnected && !isRingOffPractice(a)) {
       await _ring.repo.resumeSport(sportTypeCodeForRing(a.ring));
+      if (_readings != null) await _setRingLive(true);
     }
     _notify();
   }
+
+  /// Turns the ring's live readings on or off.
+  ///
+  /// A ring that does not stream also has to be asked for its step count.
+  Future<void> _setRingLive(bool on) async {
+    final ring = _ring;
+    if (!ring.takesReadings) return;
+    _askedOnLink = ring.isConnected ? ring.linkEvents : null;
+    await ring.repo.setRealtimeData(on);
+    if (!ring.ringKind.streamsHeartRate && ring.countsSteps) {
+      await ring.repo.setRealtimeData(
+        on,
+        dataType: DeviceRealTimeDataType.step,
+      );
+    }
+  }
+
+  /// The connection the ring was last asked over. See [RingController.linkEvents].
+  int? _askedOnLink;
+
+  /// A ring that does not stream forgets what it was asked when the
+  /// connection drops, and gives up if its first reading fails.
+  void _keepRingLive() {
+    if (!_ring.isConnected || !_ring.takesReadings) return;
+    if (_askedOnLink != _ring.linkEvents) {
+      unawaited(_setRingLive(true));
+    } else if (_elapsed.inSeconds % 60 == 30) {
+      unawaited(_ring.repo.setRealtimeData(true));
+    }
+  }
+
+  /// Counts this practice's steps from the ring's running totals for the day.
+  void _countSteps(StepTotal? total) {
+    final startedAt = _startedAt;
+    if (total == null || startedAt == null || total.at.isBefore(startedAt)) {
+      return;
+    }
+    final before = _lastTotal;
+    if (before == total) return;
+    _lastTotal = total;
+    // The first total is where this practice starts from. A lower one is a
+    // new day, counted from zero.
+    if (before == null) {
+      _sessionSteps ??= 0;
+    } else {
+      _sessionSteps = (_sessionSteps ?? 0) +
+          (total.steps >= before.steps
+              ? total.steps - before.steps
+              : total.steps);
+    }
+  }
+
+  StepTotal? _lastTotal;
 
   /// Stops the clock, the GPS stream, the cues and the ring's sport mode.
   /// Shared by [end] and [discard], which differ only in what they then do
@@ -899,7 +1034,7 @@ class SessionController extends ChangeNotifier {
     final a = _activity;
     if (a != null && ring.isConnected && !isRingOffPractice(a)) {
       await ring.repo.stopSport(sportTypeCodeForRing(a.ring));
-      await ring.repo.setRealtimeData(false);
+      await _setRingLive(false);
     }
     ring.sessionEventSink = null;
     ring.setSessionActive(false);
@@ -937,6 +1072,7 @@ class SessionController extends ChangeNotifier {
     _pausedAt = null;
     _sessionSteps = null;
     _startSteps = null;
+    _lastTotal = null;
     _hrSeries.clear();
     _hrAll.clear();
     _route.clear();
@@ -1006,7 +1142,7 @@ class SessionController extends ChangeNotifier {
       'avgHr': hr.avg,
       'maxHr': hr.max,
       'minHr': hr.min,
-      'zones': hr.zones,
+      'zones': _liveZones(_readings?.taken, DateTime.now()) ?? hr.zones,
       'recovery': hr.recovery,
       'distanceMeters': _distanceMeters.round(),
       'elevationGain': _elevationGain.round(),
@@ -1040,10 +1176,12 @@ class SessionController extends ChangeNotifier {
     _pausedAt = null;
     _sessionSteps = null;
     _startSteps = null;
+    _lastTotal = null;
     _gpsState = GpsState.notUsed;
     _elevation = null;
     _sampleCount = 0;
     _heartRate = null;
+    _readings = null;
     _hrSeries.clear();
     _hrAll.clear();
     _notify();

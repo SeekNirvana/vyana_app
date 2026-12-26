@@ -7,7 +7,16 @@ import 'package:path/path.dart' as p;
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import 'nova_voice_assets.dart';
+import 'speech_worker.dart';
 import 'spoken_text.dart';
+
+/// Something Nova is about to say, being written to [path].
+typedef _Speech = ({
+  String key,
+  String path,
+  Completer<void> dropped,
+  Future<Duration?> length,
+});
 
 /// Nova's own voice, generated on the phone — and the only voice she has.
 ///
@@ -31,34 +40,39 @@ import 'spoken_text.dart';
 ///   downloading or fails its check, [isReady] stays false, the reply stays
 ///   on screen, and the UI says what is missing.
 ///
+/// Loading the voice and generating speech both happen on a [SpeechWorker],
+/// so the screen keeps answering. This class only plays what comes back.
+///
 /// Listening (Whisper, on device) is untouched.
 class NovaVoiceService {
   NovaVoiceService._();
 
+  @visibleForTesting
+  NovaVoiceService.withWorker(SpeechWorker worker) : _worker = worker;
+
   static final NovaVoiceService instance = NovaVoiceService._();
 
-  sherpa.OfflineTts? _tts;
+  SpeechWorker? _worker;
   final AudioPlayer _player = AudioPlayer();
   Future<void>? _loading;
-  bool _bindingsReady = false;
   String? _lastError;
 
   /// Set when the pinned files failed to verify, so the UI can say why Nova
   /// has gone quiet rather than leaving the reply unexplained.
   String? get lastError => _lastError;
 
-  bool get isReady => _tts != null;
+  bool get isReady => _worker?.isOpen ?? false;
 
   /// Loads Kokoro if its files are present and verified. Safe to call often;
   /// the work happens once. Returns false when the voice is not available,
   /// which is the signal to use a system voice instead.
   Future<bool> ensureLoaded() async {
-    if (_tts != null) return true;
+    if (isReady) return true;
     if (!novaVoiceConfigured) return false;
     _loading ??= _load();
     await _loading;
     _loading = null;
-    return _tts != null;
+    return isReady;
   }
 
   Future<void> _load() async {
@@ -71,38 +85,19 @@ class NovaVoiceService {
         return;
       }
 
-      if (!_bindingsReady) {
-        sherpa.initBindings();
-        _bindingsReady = true;
-      }
-
-      final dir = await novaVoiceDirectory();
-      final config = sherpa.OfflineTtsConfig(
-        model: sherpa.OfflineTtsModelConfig(
-          kokoro: sherpa.OfflineTtsKokoroModelConfig(
-            model: p.join(dir, kNovaVoiceModelFile),
-            voices: p.join(dir, kNovaVoiceVoicesFile),
-            tokens: p.join(dir, kNovaVoiceTokensFile),
-            // Not `dataDir`. sherpa-onnx 2.0.1 tokenises Kokoro through the
-            // lexicon only: with an espeak directory and no lexicon every
-            // sentence fails with "No lexicon available" and generate()
-            // hands back an empty waveform — silence that looks like a
-            // working voice. See nova_voice_assets.dart.
-            lexicon: p.join(dir, kNovaVoiceLexiconFile),
-          ),
-          numThreads: 2,
-          debug: false,
-        ),
-        maxNumSentences: 1,
-      );
-      _tts = sherpa.OfflineTts(config);
+      _worker = await SpeechWorker.start(_kokoroIn(await novaVoiceDirectory()));
       _lastError = null;
     } on Object catch (error, stack) {
       debugPrint('[NovaVoice] load failed: $error\n$stack');
       _lastError = 'Nova\'s voice could not start: $error';
-      _tts = null;
+      _worker = null;
     }
   }
+
+  /// Its own function, so that what is sent to the worker holds [dir] and
+  /// nothing else.
+  static BlockingVoice Function() _kokoroIn(String dir) =>
+      () => _KokoroVoice(dir);
 
   /// Which of the pack's 11 English voices Nova uses.
   static const int kDefaultSpeakerId = 0;
@@ -110,10 +105,20 @@ class NovaVoiceService {
   /// Cue audio prepared in advance, by [cueKey] (item 130).
   final Map<String, ({String path, Duration length})> _prepared = {};
 
-  /// Completed when the current playback ends, or is stopped. Waiting on
-  /// onPlayerComplete alone hung forever after a stop(), which never fires
-  /// it.
-  Completer<void>? _playing;
+  /// Phrases being prepared now, so asking twice does not make them twice.
+  final Map<String, Future<void>> _preparing = {};
+
+  /// What is being spoken, from the moment it is asked for: completed when
+  /// it ends, or is stopped. Waiting on onPlayerComplete alone hung forever
+  /// after a stop(), which never fires it.
+  Completer<void>? _speaking;
+
+  /// What comes after it, made while it plays.
+  _Speech? _next;
+
+  /// Which of two files the last speech went to: one plays while the other
+  /// is written.
+  bool _secondFile = false;
 
   /// The key a prepared phrase is kept under: the words as spoken, the
   /// rate, and the voice pack, so a new voice never plays an old file.
@@ -129,16 +134,20 @@ class NovaVoiceService {
   /// later starts at once instead of 1–2 s after it was asked for.
   ///
   /// Kept on disk by a hash of [cueKey], so the next session (and the next
-  /// launch) finds it without generating again. Generation runs on this
-  /// isolate and blocks it while it runs, which is why callers do this
-  /// before a pacer starts rather than when a phase changes.
-  Future<void> prepare(String text, {double rate = 1.0}) async {
+  /// launch) finds it without generating again.
+  Future<void> prepare(String text, {double rate = 1.0}) {
     final key = cueKey(text, rate);
-    if (_prepared.containsKey(key)) return;
-    final tts = _tts;
-    if (tts == null) return;
-    final normalized = speakableText(text);
-    if (normalized.isEmpty) return;
+    if (_prepared.containsKey(key)) return Future<void>.value();
+    return _preparing[key] ??= _prepare(key, speakableText(text), rate)
+        .whenComplete(() {
+      // In braces: handed back, it would be waited for, and it is this.
+      _preparing.remove(key);
+    });
+  }
+
+  Future<void> _prepare(String key, String normalized, double rate) async {
+    final worker = _worker;
+    if (worker == null || normalized.isEmpty) return;
 
     final dir = Directory(p.join(await novaVoiceDirectory(), 'cues'));
     await dir.create(recursive: true);
@@ -148,42 +157,27 @@ class NovaVoiceService {
       return;
     }
     try {
-      final audio = tts.generate(
-        text: normalized,
-        sid: kDefaultSpeakerId,
-        speed: rate,
-      );
-      if (audio.samples.isEmpty) return;
-      sherpa.writeWave(
-        filename: file.path,
-        samples: audio.samples,
-        sampleRate: audio.sampleRate,
-      );
-      _prepared[key] = (
-        path: file.path,
-        length: Duration(
-          microseconds:
-              (audio.samples.length / audio.sampleRate * 1e6).round(),
-        ),
-      );
+      final length =
+          await worker.write(normalized, speed: rate, path: file.path);
+      if (length != null) _prepared[key] = (path: file.path, length: length);
     } on Object catch (error) {
       debugPrint('[NovaVoice] could not prepare "$normalized": $error');
     }
   }
 
-  /// Speaks [text] and completes when playback finishes.
+  /// Speaks [text] and completes when playback finishes, or as soon as it is
+  /// stopped.
   ///
   /// Throws if the voice is not loaded — callers check [isReady] first.
   ///
   /// Item 130: a phrase prepared with [prepare] plays straight away.
-  /// Anything else is generated now, on this isolate: the native handle
-  /// belongs to the one that created it, and sending the pointer elsewhere
-  /// would be sharing a native object across threads. [maxNumSentences] is
-  /// 1, so a long reply is generated a sentence at a time rather than in
-  /// one blocking run.
-  Future<void> speak(String text, {double rate = 1.0}) async {
-    final tts = _tts;
-    if (tts == null) throw StateError('Nova voice is not loaded');
+  /// Anything else is generated first, all of it before any is heard, so a
+  /// long reply is best spoken a sentence at a time. A sentence can take as
+  /// long to make as to say: given [next], that one is made while this one
+  /// plays, and speaking it then starts at once.
+  Future<void> speak(String text, {double rate = 1.0, String? next}) async {
+    final worker = _worker;
+    if (worker == null) throw StateError('Nova voice is not loaded');
     // The one place text becomes speech, so the one place numbers become
     // words. Kokoro's lexicon has no entry for any digit and skips what it
     // cannot find, which turned "Halfway. 5 minutes." into "Halfway.
@@ -191,64 +185,99 @@ class NovaVoiceService {
     final normalized = speakableText(text);
     if (normalized.isEmpty) return;
 
-    final ready = _prepared[cueKey(text, rate)];
-    if (ready != null && File(ready.path).existsSync()) {
-      await stop();
-      await _play(ready.path, ready.length);
-      return;
-    }
-
-    await stop();
-    final sherpa.GeneratedAudio audio;
+    // Set before anything is waited for, so a stop, or the next thing to
+    // say, reaches this one while it is still being generated.
+    final key = cueKey(text, rate);
+    final ahead = _next?.key == key ? _next : null;
+    if (ahead != null) _next = null;
+    final stopping = stop();
+    final speaking = _speaking = Completer<void>();
+    if (ahead != null) _dropWith(speaking, ahead);
     try {
-      audio = tts.generate(
-        text: normalized,
-        sid: kDefaultSpeakerId,
-        speed: rate,
-      );
-    } on Object catch (error) {
-      debugPrint('[NovaVoice] generate failed: $error');
-      _lastError = 'Nova could not speak that: $error';
-      rethrow;
-    }
-    if (audio.samples.isEmpty) return;
+      await stopping;
 
-    final wav = File(p.join(await novaVoiceDirectory(), 'reply.wav'));
-    sherpa.writeWave(
-      filename: wav.path,
-      samples: audio.samples,
-      sampleRate: audio.sampleRate,
+      final ready = _prepared[key];
+      if (ready != null && File(ready.path).existsSync()) {
+        await _play(ready.path, ready.length, speaking);
+        return;
+      }
+
+      final dir = await novaVoiceDirectory();
+      if (speaking.isCompleted) return;
+      final speech = ahead ?? _make(worker, dir, text, rate);
+      if (ahead == null) _dropWith(speaking, speech);
+      if (next != null && speakableText(next).isNotEmpty) {
+        _next = _make(worker, dir, next, rate);
+      }
+
+      final Duration? length;
+      try {
+        length = await speech.length;
+      } on Object catch (error) {
+        debugPrint('[NovaVoice] generate failed: $error');
+        _lastError = 'Nova could not speak that: $error';
+        rethrow;
+      }
+      if (length != null) await _play(speech.path, length, speaking);
+    } finally {
+      if (identical(_speaking, speaking)) _speaking = null;
+    }
+  }
+
+  _Speech _make(SpeechWorker worker, String dir, String text, double rate) {
+    _secondFile = !_secondFile;
+    final path = p.join(dir, _secondFile ? 'reply-2.wav' : 'reply.wav');
+    final dropped = Completer<void>();
+    final length = worker.write(
+      speakableText(text),
+      speed: rate,
+      path: path,
+      stopped: dropped.future,
     );
-    await _play(
-      wav.path,
-      Duration(
-        microseconds: (audio.samples.length / audio.sampleRate * 1e6).round(),
-      ),
+    // If it fails, whoever waits for it is told, when its turn comes.
+    length.ignore();
+    return (
+      key: cueKey(text, rate),
+      path: path,
+      dropped: dropped,
+      length: length,
     );
   }
 
-  Future<void> _play(String path, Duration length) async {
-    final done = Completer<void>();
-    _playing = done;
+  void _dropWith(Completer<void> speaking, _Speech speech) =>
+      unawaited(speaking.future.then((_) => speech.dropped.complete()));
+
+  Future<void> _play(
+    String path,
+    Duration length,
+    Completer<void> speaking,
+  ) async {
+    if (speaking.isCompleted) return;
     final sub = _player.onPlayerComplete.listen((_) {
-      if (!done.isCompleted) done.complete();
+      if (!speaking.isCompleted) speaking.complete();
     });
     try {
       await _player.play(DeviceFileSource(path));
+      // Stopped while the file was being opened: play() starts it all the
+      // same, unless something newer has the player.
+      if (speaking.isCompleted && identical(_speaking, speaking)) {
+        await _player.stop();
+      }
       // A ceiling, in case the player never reports the end.
-      await done.future.timeout(
+      await speaking.future.timeout(
         length + const Duration(seconds: 2),
         onTimeout: () {},
       );
     } finally {
       await sub.cancel();
-      if (identical(_playing, done)) _playing = null;
     }
   }
 
   Future<void> stop() async {
-    final playing = _playing;
-    if (playing != null && !playing.isCompleted) playing.complete();
+    final speaking = _speaking;
+    if (speaking != null && !speaking.isCompleted) speaking.complete();
+    _next?.dropped.complete();
+    _next = null;
     try {
       await _player.stop();
     } on Object {
@@ -288,10 +317,76 @@ class NovaVoiceService {
     }
   }
 
-  /// Frees the native handle. Called when the voice is deleted or replaced.
+  /// Frees the voice. Called when it is deleted or replaced.
   Future<void> dispose() async {
+    final worker = _worker;
+    _worker = null;
+    _prepared.clear();
     await stop();
-    _tts?.free();
-    _tts = null;
+    await worker?.close();
   }
+}
+
+/// Kokoro, through sherpa-onnx. Made and used on the worker's isolate only.
+class _KokoroVoice implements BlockingVoice {
+  _KokoroVoice(String dir) : _tts = _open(dir);
+
+  final sherpa.OfflineTts _tts;
+
+  /// On a phone with four fast cores, four threads made a sentence in the
+  /// time it takes to say it, and two needed 1.4 times that; five were slower
+  /// than four. Not measured on iPhone, which stays at two.
+  static int get _threads =>
+      Platform.isAndroid ? (Platform.numberOfProcessors ~/ 2).clamp(2, 4) : 2;
+
+  static sherpa.OfflineTts _open(String dir) {
+    // Bindings belong to the isolate that asks for them.
+    sherpa.initBindings();
+    return sherpa.OfflineTts(
+      sherpa.OfflineTtsConfig(
+        model: sherpa.OfflineTtsModelConfig(
+          kokoro: sherpa.OfflineTtsKokoroModelConfig(
+            model: p.join(dir, kNovaVoiceModelFile),
+            voices: p.join(dir, kNovaVoiceVoicesFile),
+            tokens: p.join(dir, kNovaVoiceTokensFile),
+            // Not `dataDir`. sherpa-onnx 2.0.1 tokenises Kokoro through the
+            // lexicon only: with an espeak directory and no lexicon every
+            // sentence fails with "No lexicon available" and generate()
+            // hands back an empty waveform — silence that looks like a
+            // working voice. See nova_voice_assets.dart.
+            lexicon: p.join(dir, kNovaVoiceLexiconFile),
+          ),
+          numThreads: _threads,
+          debug: false,
+        ),
+        maxNumSentences: 1,
+      ),
+    );
+  }
+
+  @override
+  Duration? write(String text, {required double speed, required String path}) {
+    final audio = _tts.generate(
+      text: text,
+      sid: NovaVoiceService.kDefaultSpeakerId,
+      speed: speed,
+    );
+    if (audio.samples.isEmpty) return null;
+    // Renamed into place, so a file being looked for is never half written.
+    final part = '$path.part';
+    if (!sherpa.writeWave(
+      filename: part,
+      samples: audio.samples,
+      sampleRate: audio.sampleRate,
+    )) {
+      throw FileSystemException('Could not write the audio', part);
+    }
+    File(part).renameSync(path);
+    return Duration(
+      microseconds: (audio.samples.length / audio.sampleRate * 1e6).round(),
+    );
+  }
+
+  @override
+  void close() => _tts.free();
 }

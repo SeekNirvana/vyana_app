@@ -23,6 +23,8 @@ import 'package:flutter/foundation.dart' show immutable;
 import 'package:path/path.dart' as p;
 
 import '../data/db.dart';
+import '../data/ring_fields.dart';
+import '../ring/ring_identity.dart';
 import 'backup_file.dart';
 
 /// Bumped when the shape of the payload changes in a way an older app
@@ -53,6 +55,7 @@ const List<String> kBackupTables = [
   'weekly_plans',
   'chat_sessions',
   'chat_messages',
+  'voice_notes',
 ];
 
 /// Left out, and why.
@@ -63,6 +66,40 @@ const List<String> kBackupTables = [
 /// out of the file.
 const List<String> kBackupExcludedTables = ['raw_sdk_events'];
 
+/// Tables a ring filled. The rest are the user's own.
+const List<String> kRingBackupTables = [
+  'patterns',
+  'ring_history_caches',
+  'ecg_recordings',
+  'voice_notes',
+];
+
+/// Which ring made the readings in [payload].
+///
+/// Null when it holds none. Backups made before v1.2.0 do not say, and those
+/// that hold readings are [RingDataOwner.unidentified].
+RingDataOwner? backupRingOwner(Map<String, Object?> payload) {
+  final stored = RingDataOwner.fromJson(payload['ring']);
+  if (stored != null) return stored;
+  return _payloadHasRingReadings(payload) ? RingDataOwner.unidentified : null;
+}
+
+bool _payloadHasRingReadings(Map<String, Object?> payload) {
+  final tables = payload['tables'];
+  if (tables is! Map) return false;
+  bool any(String table, bool Function(Map<dynamic, dynamic> row) test) {
+    final rows = tables[table];
+    return rows is List && rows.whereType<Map<dynamic, dynamic>>().any(test);
+  }
+
+  return kRingBackupTables.any((table) => any(table, (_) => true)) ||
+      any('samples', (row) => kRingSampleColumns.any((c) => row[c] != null)) ||
+      any('activity_sessions', (row) {
+        final summary = row['summary_json'];
+        return summary is String && summaryHasRingReadings(summary);
+      });
+}
+
 /// What a restore did, in enough detail to tell someone.
 @immutable
 class BackupRestoreReport {
@@ -71,6 +108,7 @@ class BackupRestoreReport {
     required this.skippedTables,
     required this.skippedColumns,
     this.photos = 0,
+    this.leftOutRingData = false,
   });
 
   /// Rows written, per table.
@@ -86,6 +124,9 @@ class BackupRestoreReport {
   /// Meal photos written back.
   final int photos;
 
+  /// The backup held another ring's readings, and they were not restored.
+  final bool leftOutRingData;
+
   int get totalRows =>
       rowsByTable.values.fold(0, (sum, count) => sum + count);
 
@@ -97,9 +138,13 @@ class BackupRestoreReport {
   String get summary {
     final rows = totalRows;
     final label = rows == 1 ? 'record' : 'records';
-    if (photos == 0) return '$rows $label restored';
     final photoLabel = photos == 1 ? 'photo' : 'photos';
-    return '$rows $label and $photos $photoLabel restored';
+    final restored = photos == 0
+        ? '$rows $label restored'
+        : '$rows $label and $photos $photoLabel restored';
+    return leftOutRingData
+        ? "$restored. The other ring's readings were left out."
+        : restored;
   }
 
   BackupRestoreReport withPhotos(int count) => BackupRestoreReport(
@@ -107,6 +152,7 @@ class BackupRestoreReport {
         skippedTables: skippedTables,
         skippedColumns: skippedColumns,
         photos: count,
+        leftOutRingData: leftOutRingData,
       );
 }
 
@@ -148,6 +194,38 @@ Future<Map<String, BackupFileReader>> collectMealPhotos({
   return files;
 }
 
+/// What the audio of voice notes is filed under in a backup. Meal photos have
+/// no folder, as in every backup made before there were voice notes.
+const String kBackupVoiceNotesFolder = 'voice_notes/';
+
+/// The audio of the voice notes a backup carries. It is nowhere else: the ring
+/// does not keep what was said while its button was held.
+Future<Map<String, BackupFileReader>> collectVoiceNotes({
+  required VyanaDatabase db,
+  required String folder,
+}) async {
+  final files = <String, BackupFileReader>{};
+  for (final note in await db.allVoiceNotes()) {
+    final file = File(p.join(folder, note.fileName));
+    if (!file.existsSync()) continue;
+    files['$kBackupVoiceNotesFolder${note.fileName}'] =
+        () => file.readAsBytes();
+  }
+  return files;
+}
+
+/// Writes a backup's voice notes into this phone's folder for them.
+Future<void> restoreVoiceNotes({
+  required Map<String, Uint8List> files,
+  required String folder,
+}) async {
+  await Directory(folder).create(recursive: true);
+  for (final MapEntry(:key, :value) in files.entries) {
+    if (!key.startsWith(kBackupVoiceNotesFolder)) continue;
+    await File(p.join(folder, p.basename(key))).writeAsBytes(value, flush: true);
+  }
+}
+
 /// Writes restored photos into this phone's meals folder.
 ///
 /// By name, so the absolute paths in the restored rows do not have to be
@@ -162,6 +240,7 @@ Future<int> restoreMealPhotos({
   await dir.create(recursive: true);
   var written = 0;
   for (final entry in files.entries) {
+    if (entry.key.startsWith(kBackupVoiceNotesFolder)) continue;
     final target = File(p.join(mealPhotosPath, p.basename(entry.key)));
     await target.writeAsBytes(entry.value, flush: true);
     written++;
@@ -173,7 +252,7 @@ Future<int> restoreMealPhotos({
 ///
 /// [settings] is passed in rather than read here so this stays a pure
 /// function of the database and a map — which is what makes it testable
-/// without a platform.
+/// without a platform. [BackupService] adds which ring made the readings.
 Future<Map<String, Object?>> buildBackupPayload({
   required VyanaDatabase db,
   required Map<String, Object?> settings,
@@ -203,9 +282,14 @@ Future<Map<String, Object?>> buildBackupPayload({
 ///
 /// Everything happens in one transaction. If any part of it throws, nothing
 /// is written and the vault is exactly as it was.
+///
+/// Without [includeRingData], only the user's own entries come back. The
+/// ring's tables on this phone are left as they are, and practices are
+/// restored without what the other ring read during them.
 Future<BackupRestoreReport> restoreBackupPayload({
   required VyanaDatabase db,
   required Map<String, Object?> payload,
+  bool includeRingData = true,
 }) async {
   final version = payload['payloadVersion'];
   if (version is int && version > kBackupPayloadVersion) {
@@ -216,7 +300,11 @@ Future<BackupRestoreReport> restoreBackupPayload({
   }
 
   final raw = payload['tables'];
-  final tables = raw is Map ? Map<String, Object?>.from(raw) : const {};
+  final tables =
+      raw is Map ? Map<String, Object?>.from(raw) : <String, Object?>{};
+  if (!includeRingData) {
+    kRingBackupTables.forEach(tables.remove);
+  }
 
   final rowsByTable = <String, int>{};
   final skippedTables = <String>[];
@@ -247,6 +335,7 @@ Future<BackupRestoreReport> restoreBackupPayload({
       for (final row in rows) {
         if (row is! Map) continue;
         final values = Map<String, Object?>.from(row);
+        if (!includeRingData) _dropRingReadings(table, values);
 
         final usable = <String>[];
         for (final column in values.keys) {
@@ -275,7 +364,21 @@ Future<BackupRestoreReport> restoreBackupPayload({
     rowsByTable: rowsByTable,
     skippedTables: skippedTables,
     skippedColumns: skippedColumns,
+    leftOutRingData: !includeRingData && backupRingOwner(payload) != null,
   );
+}
+
+void _dropRingReadings(String table, Map<String, Object?> row) {
+  if (table == 'samples') {
+    for (final column in kRingSampleColumns) {
+      if (row.containsKey(column)) row[column] = null;
+    }
+  } else if (table == 'activity_sessions') {
+    final summary = row['summary_json'];
+    if (summary is String) {
+      row['summary_json'] = summaryWithoutRingReadings(summary);
+    }
+  }
 }
 
 /// The settings a backup carries: the user's own, not the device's.
@@ -300,6 +403,8 @@ const List<String> kBackupSettingKeys = [
 /// Settings deliberately left on the phone they belong to.
 const List<String> kBackupExcludedSettingKeys = [
   'vyana.paired_prana_ring',
+  'vyana.ring.data_owner_v1',
+  'vyana.ring.switch_clearing_v1',
   'vyana.storage.old_root_pending_delete',
 ];
 

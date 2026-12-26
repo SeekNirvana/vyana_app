@@ -86,6 +86,7 @@ String readinessSummary(int? score, {bool hrvOnly = false}) {
 /// out as "You're feeling partial read — …", and no score as a verdict.
 String wellnessResultSentence(WellnessState state) {
   final word = state.title;
+  if (word == kCheckedTitle) return '${state.summary}.';
   final line = state.spokenLine.endsWith('.')
       ? state.spokenLine.substring(0, state.spokenLine.length - 1)
       : state.spokenLine;
@@ -95,6 +96,9 @@ String wellnessResultSentence(WellnessState state) {
   }
   return "You're feeling ${word.toLowerCase()} — $line.";
 }
+
+/// The headline for a ring that measures when asked and scores nothing.
+const String kCheckedTitle = 'Vitals checked';
 
 /// A single plain-language signal, e.g. Heart rate → "Elevated".
 class WellnessSignal {
@@ -159,6 +163,46 @@ class WellnessState {
         signals: <WellnessSignal>[],
         hasData: false,
       );
+
+  /// The last check of a ring that measures only when asked. It says what was
+  /// read, and claims nothing about how the person is.
+  factory WellnessState.fromCheck({
+    int? heartRate,
+    int? bloodOxygen,
+    double? temperature,
+  }) {
+    final read = WellnessState.from(
+      heartRate: heartRate,
+      bloodOxygen: bloodOxygen,
+      temperature: temperature,
+    );
+    if (!read.hasData) return read;
+    // The words for a heart at rest do not fit a reading at any moment.
+    final signals = [
+      if (heartRate != null && heartRate > 0)
+        WellnessSignal(
+          label: 'Heart rate',
+          reading: heartRate < 50
+              ? 'Low'
+              : heartRate <= 100
+                  ? 'Typical'
+                  : 'High',
+          tone: WellnessTone.steady,
+          detail: '$heartRate bpm',
+        ),
+      ...read.signals.where((signal) => signal.label != 'Heart rate'),
+    ];
+    final line = signals
+        .map((s) => '${s.label.toLowerCase()} ${s.reading.toLowerCase()}')
+        .join(' · ');
+    return WellnessState(
+      title: kCheckedTitle,
+      summary: '${line[0].toUpperCase()}${line.substring(1)}',
+      tone: WellnessTone.unknown,
+      signals: signals,
+      hasData: true,
+    );
+  }
 
   /// Build from already-extracted primitives. Callers pull these off
   /// `RingVitals` / `HomeDashboard` (both `part of main.dart`, hence primitives).

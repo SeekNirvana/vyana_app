@@ -36,6 +36,11 @@ class NovaFacts {
     required this.intent,
     required this.intentConfirmed,
     required this.hasRing,
+    this.ringTracksBody = true,
+    this.ringTakesReadings = false,
+    this.ringCountsSteps = false,
+    this.readingsToday,
+    this.ringHasMic = false,
     this.hrvBase,
     this.restingHrBase,
     this.lastSyncedAt,
@@ -63,6 +68,18 @@ class NovaFacts {
   final DayIntent intent;
   final bool intentConfirmed;
   final bool hasRing;
+
+  /// See [RingController.tracksBody].
+  final bool ringTracksBody;
+
+  /// See [RingController.takesReadings].
+  final bool ringTakesReadings;
+  final bool ringCountsSteps;
+
+  /// The newest readings of a ring that tracks no days and nights, each with
+  /// its time, or null when there is none from today.
+  final String? readingsToday;
+  final bool ringHasMic;
 
   final int? hrvBase;
   final int? restingHrBase;
@@ -118,8 +135,9 @@ String novaDataKey(NovaFacts f) {
       'night:${_date(night.day)}:${night.sleepSeconds}:${night.sleepScore}'
           ':${f.nightReason.name}',
     'readiness:${readinessStateWord(f.today.readiness, hrvOnly: f.readinessHrvOnly)}',
-    'sync:${!f.hasRing ? 'none' : f.lastSyncedAt == null ? 'never' : f.syncStale ? 'stale' : 'ok'}',
+    'sync:${!f.hasRing || !f.ringTracksBody ? 'none' : f.lastSyncedAt == null ? 'never' : f.syncStale ? 'stale' : 'ok'}',
     'concerns:${f.concerns.join('|')}',
+    if (f.readingsToday case final readings?) 'readings:$readings',
   ].join('\n');
 }
 
@@ -152,6 +170,22 @@ String formatNovaData(NovaFacts f) {
         ? ''
         : ' · partial (${f.nightReason.phrase})';
     lines.add('last night: ${parts.join(' · ')}$suffix');
+  } else if (!f.ringTracksBody) {
+    // Or Nova keeps asking for a sync that has nothing to bring.
+    final mic = f.ringHasMic ? 'has a mic, and ' : '';
+    if (f.ringTakesReadings) {
+      lines
+        ..add('ring: ${mic}measures heart rate and blood oxygen'
+            '${f.ringCountsSteps ? ', and counts steps' : ''}; sleep, HRV'
+            '${f.ringCountsSteps ? '' : ', steps'} and readiness are not '
+            'available from it yet; do not offer to check or track those')
+        ..add(f.readingsToday == null
+            ? 'readings today: none; "Check vitals" on Home takes them'
+            : 'readings today: ${f.readingsToday}');
+    } else {
+      lines.add('ring: ${mic}sleep, heart rate, HRV, steps and readiness are '
+          'not available from it; do not offer to check or track them');
+    }
   } else {
     final since = f.lastSyncedAt == null
         ? 'never synced'
@@ -356,6 +390,21 @@ List<String> _concernsFrom({
 /// live in preferences rather than in a provider. Worth the await — the
 /// alternative was Nova describing a calm week to a person whose phone had
 /// told them otherwise.
+String? _readingsToday(RingHistory history, DateTime day) {
+  final said = [
+    for (final (kind, name) in const [
+      (VitalsMetricKind.heartRate, 'heart rate'),
+      (VitalsMetricKind.spo2, 'blood oxygen'),
+    ])
+      if (_readingToday(vitalHistoryPoints(history, kind), day)
+          case final last?)
+        '$name ${last.label} at ${timeOfDayLabel(last.time)}',
+    if (stepDayForDate(history.steps, day) case final today?)
+      '${today.steps} steps',
+  ];
+  return said.isEmpty ? null : said.join(' · ');
+}
+
 Future<NovaData> novaDataBlockFor(WidgetRef ref, {DateTime? at}) async {
   final now = at ?? DateTime.now();
   final controller = ref.read(ringControllerProvider);
@@ -371,6 +420,7 @@ Future<NovaData> novaDataBlockFor(WidgetRef ref, {DateTime? at}) async {
   final today = todaysFinishedSessions(sessions, now: now);
   final plan = ref.read(weeklyPlanProvider);
   final suggestion = homeSuggestionFor(
+    tracksBody: controller.tracksBody,
     intent: intent,
     state: controller.currentWellnessState(),
     readiness: dashboard.readinessScore,
@@ -418,6 +468,13 @@ Future<NovaData> novaDataBlockFor(WidgetRef ref, {DateTime? at}) async {
       intent: intent,
       intentConfirmed: intentState.confirmed,
       hasRing: controller.hasRingContext,
+      ringTracksBody: controller.tracksBody,
+      ringTakesReadings: controller.takesReadings,
+      ringCountsSteps: controller.countsSteps,
+      readingsToday: controller.tracksBody
+          ? null
+          : _readingsToday(history, todayDay),
+      ringHasMic: controller.hasMic,
       lastSyncedAt: controller.lastSyncedAt,
       batteryPercent: controller.batteryPercent,
       charging: controller.isCharging,

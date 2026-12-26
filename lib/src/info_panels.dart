@@ -45,7 +45,14 @@ class _InfoScreenHeader extends StatelessWidget {
 }
 
 class AppAboutScreen extends StatefulWidget {
-  const AppAboutScreen({required this.features, super.key});
+  const AppAboutScreen({
+    required this.features,
+    this.hasMic = false,
+    super.key,
+  });
+
+  /// The SDK's feature list has no word for the mic.
+  final bool hasMic;
 
   final DeviceFeatureSnapshot? features;
 
@@ -194,7 +201,7 @@ class _AppAboutScreenState extends State<AppAboutScreen> {
                 eyebrow: 'Hardware',
                 title: 'Ring capabilities',
               ),
-              FeaturePanel(features: widget.features),
+              FeaturePanel(features: widget.features, hasMic: widget.hasMic),
               const SizedBox(height: 22),
               const SectionHead(
                 eyebrow: 'Open source',
@@ -720,8 +727,8 @@ class AppPrivacyScreen extends StatelessWidget {
                     'Your wellness story lives locally — in Vyana\'s own '
                     'private storage on this phone.',
                 bullets: const [
-                  'Practice sessions, routes and journal notes',
-                  'Ring history from your PRANA ring',
+                  'Practice sessions, routes, journal and voice notes',
+                  'Ring history',
                   'Nova\'s conversations',
                   'Nova\'s model, and the listening and voice models, if you install them',
                   'Theme, profile and app preferences',
@@ -889,22 +896,32 @@ class _PrivacySection extends StatelessWidget {
 }
 
 class FeaturePanel extends StatelessWidget {
-  const FeaturePanel({required this.features, super.key});
+  const FeaturePanel({required this.features, this.hasMic = false, super.key});
+
+  final bool hasMic;
 
   final DeviceFeatureSnapshot? features;
 
   @override
   Widget build(BuildContext context) {
     final feature = features;
-    final capabilities = feature == null
-        ? const <_RingCapability>[]
-        : _ringCapabilities(feature);
+    final capabilities = [
+      if (hasMic)
+        const _RingCapability(
+          title: 'Microphone',
+          subtitle: 'Hold to talk + recordings on the ring',
+          icon: Icons.mic,
+        ),
+      if (feature != null) ..._ringCapabilities(feature),
+    ];
 
     return Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (feature == null)
+          if (hasMic && capabilities.isNotEmpty)
+            _CapabilityGrid(capabilities: capabilities)
+          else if (feature == null)
             const EmptyState(
               icon: Icons.fact_check,
               text: 'Connect and sync your ring to see supported sensors.',
@@ -912,7 +929,7 @@ class FeaturePanel extends StatelessWidget {
           else if (capabilities.isEmpty)
             const EmptyState(
               icon: Icons.fact_check,
-              text: 'No supported feature flags were reported by this ring.',
+              text: 'This ring has not reported anything it can measure.',
             )
           else
             _CapabilityGrid(capabilities: capabilities),
@@ -1100,16 +1117,9 @@ List<_RingCapability> _ringCapabilities(DeviceFeatureSnapshot feature) {
     Icons.timeline,
   );
   addIf(
-    feature.supportsAny(const [
-      'isSupportPressure',
-      'isSupportStartPressureMeasurement',
-    ]),
+    feature.supports('isSupportHRV'),
     'Stress',
-    _historyTestSubtitle(
-      feature,
-      historyKey: 'isSupportPressure',
-      testKey: 'isSupportStartPressureMeasurement',
-    ),
+    'Worked out from HRV',
     Icons.psychology,
   );
   addIf(

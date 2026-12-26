@@ -205,6 +205,8 @@ class _AiSetupScreenState extends ConsumerState<AiSetupScreen> {
                 // beside a row offering a 977 MB model.
                 caption: manager.modelReady
                     ? 'Installed and ready'
+                    : !manager.runtimeAvailable
+                    ? 'Needs Android 11 or newer'
                     : 'A ${formatDownloadSize(ref.watch(onDeviceModelProvider).bytes)}'
                         ' download, then it works offline',
                 onTap: () => unawaited(ai.setBackend(AiBackend.local)),
@@ -465,6 +467,37 @@ class _LocalBackendPanel extends ConsumerWidget {
     final t = context.vyana;
     final selected = ref.watch(onDeviceModelProvider);
     final downloading = manager.downloadingState;
+
+    if (!manager.runtimeAvailable) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Panel(
+            pad: 14,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                VyanaIcon('alert', size: 18, color: t.gold),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Text(
+                    kModelNeedsNewerAndroid,
+                    style: VyanaType.body
+                        .copyWith(color: t.textSec, height: 1.45),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          // A model installed by an earlier Vyana may still be here.
+          BorderedPill(
+            label: 'What it uses on disk',
+            onTap: () => openNovaFootprint(context),
+          ),
+        ],
+      );
+    }
 
     if (downloading != null) {
       final pct = (downloading.progress * 100).clamp(0, 100).round();

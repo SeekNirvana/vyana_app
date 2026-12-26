@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'nova_budget.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_gemma/flutter_gemma.dart';
+import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ai_backend_service.dart';
@@ -12,8 +12,9 @@ import 'app_startup_service.dart';
 import 'device_capability_service.dart';
 import 'guide_model_manager.dart';
 import 'guide_persona_prefs_service.dart';
+import 'on_device_models.dart';
 
-/// Runs on-device inference for the guides via flutter_gemma. The active chat
+/// Runs on-device inference for the guides via flutter_edge_ai. The active chat
 /// keeps multi-turn context internally; switching guides offloads and rebuilds
 /// the session so each guide starts fresh with its own system prompt.
 class GuideRuntimeService {
@@ -31,8 +32,8 @@ class GuideRuntimeService {
   /// follows the user's choice without knowing there is one.
   final AiBackendController _backend;
 
-  // flutter_gemma defaults (topK: 1, randomSeed: 1) can degenerate into an
-  // infinite identical-token loop when LiteRT's OpenCL sampler is unavailable.
+  // Set rather than left to the model file: the sampling Nova's prompt was
+  // tested with, and greedy decoding can fall into an identical-token loop.
   static const _guideTopK = 40;
   static const _guideTopP = 0.9;
   static const _maxIdenticalStreamTokens = 4;
@@ -41,7 +42,7 @@ class GuideRuntimeService {
   /// to have run into the end of the window rather than finished.
   static const _windowFullMargin = 16;
   // Bump when inference/session defaults change to drop stale in-memory models.
-  static const _runtimeConfigEpoch = 2;
+  static const _runtimeConfigEpoch = 3;
 
   final Random _sessionRandom = Random();
 
@@ -86,6 +87,9 @@ class GuideRuntimeService {
 
   /// Initialize the runtime for a specific guide.
   Future<void> initialize(GuideKind guide) async {
+    if (!await DeviceCapabilityService.instance.runsOnDeviceModel()) {
+      throw StateError(kModelNeedsNewerAndroid);
+    }
     await AppStartupService.instance.ensureInitialized();
     _prefersCpuFirst = await DeviceCapabilityService.instance.isLowRam();
 
@@ -291,8 +295,8 @@ class GuideRuntimeService {
 
       // Item 126: everything in one conversation accumulates in the
       // window, and nothing made room, so a long conversation eventually
-      // left none for the reply (and flutter_gemma then drops the oldest
-      // turns on its own, DATA block included, without saying so). When
+      // left none for the reply (and the runtime then drops the oldest
+      // turns on its own, DATA block included). When
       // the next turn and ~400 tokens of reply will not fit, start a fresh
       // session: the instructions, the current DATA block, the last few
       // turns. The conversation on screen stays whole; only what Nova
@@ -408,10 +412,15 @@ class GuideRuntimeService {
       }
 
       final replyTokens = await _countTokens(responseText);
+      // The engine says when the window ran out. The count is for when it
+      // cannot say how a reply ended.
+      final lastEnd = _activeChat?.lastTurnEnd;
       if (end == NovaReplyEnd.finished &&
-          _windowTokens > 0 &&
-          _systemTokens + _turnTokens + promptTokens + replyTokens >=
-              _windowTokens - _windowFullMargin) {
+          (lastEnd == TurnEnd.contextLimit ||
+              (lastEnd == null &&
+                  _windowTokens > 0 &&
+                  _systemTokens + _turnTokens + promptTokens + replyTokens >=
+                      _windowTokens - _windowFullMargin))) {
         end = NovaReplyEnd.windowFull;
       }
 
@@ -552,6 +561,7 @@ class GuideRuntimeService {
       await Future.delayed(const Duration(milliseconds: 200));
     }
 
+    final chat = _activeChat;
     _activeChat = null;
     _activeGuide = null;
     // Item 70: the DATA block is remembered for exactly as long as the
@@ -563,8 +573,14 @@ class GuideRuntimeService {
     _turns.clear();
     _turnTokens = 0;
     _isGenerating = false;
-    await _currentModel?.close();
+    final model = _currentModel;
     _currentModel = null;
+    try {
+      await chat?.close();
+    } on Object catch (error) {
+      debugPrint('[GuideRuntime] closing the chat failed ($error)');
+    }
+    await model?.close();
 
     if (resetBackendAttempts) {
       _backendAttemptIndex = 0;
@@ -594,7 +610,7 @@ class GuideRuntimeService {
       'replyTokens=${effective.replyTokens}, temp=${effective.temperature})',
     );
 
-    _currentModel = await FlutterGemma.getActiveModel(
+    _currentModel = await FlutterEdgeAi.getActiveModel(
       // Item 70: the window, not the reply length.
       maxTokens: effective.contextTokens,
       preferredBackend: backend,
@@ -606,14 +622,14 @@ class GuideRuntimeService {
       await Future.delayed(const Duration(milliseconds: 100));
     }
 
-    _activeChat = await _currentModel!.createChat(
-      modelType: definition.flutterGemmaModelType,
+    _activeChat = await _currentModel!.openChat(
+      modelType: definition.modelType,
       systemInstruction: effective.systemPrompt,
       temperature: effective.temperature,
       topK: _guideTopK,
       topP: _guideTopP,
       randomSeed: _sessionRandom.nextInt(1 << 30) + 1,
-      isThinking: false,
+      enableThinking: false,
     );
 
     if (defaultTargetPlatform == TargetPlatform.iOS) {
@@ -639,7 +655,7 @@ class GuideRuntimeService {
     GuidePersonaDefinition definition, {
     bool forceReinstall = false,
   }) async {
-    final manager = FlutterGemmaPlugin.instance.modelManager;
+    final manager = FlutterEdgeAiPlugin.instance.modelManager;
     final spec = guideInferenceModelSpec(definition);
 
     if (forceReinstall) {
@@ -671,7 +687,7 @@ class GuideRuntimeService {
       }
     }
 
-    manager.setActiveModel(spec);
+    await registerGuideModelAtPath(definition);
   }
 
   bool _isZipArchiveError(Object error) {

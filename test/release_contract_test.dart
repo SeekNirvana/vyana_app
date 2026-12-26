@@ -16,7 +16,7 @@ void main() {
 
   test('v1.0.2 reset ring feature present in source', () {
     final youScreen = readLib('src/screens/you_screen.dart');
-    expect(youScreen, contains("label: 'Reset PRANA ring'"));
+    expect(youScreen, contains(r"label: 'Reset ${c.ringKind.ringName}'"));
     expect(youScreen, contains('_confirmResetRing'));
 
     final ringController = readLib('src/state/ring_controller.dart');
@@ -116,8 +116,6 @@ void main() {
   test('v1.0.5 ring onboarding, sync interval, foreground heartbeat', () {
     final onboarding = readLib('src/screens/ring_onboarding_screen.dart');
     expect(onboarding, contains('Name your ring'));
-    expect(onboarding, contains('Wipe old ring data'));
-    expect(onboarding, contains('Skip — keep existing data'));
     expect(onboarding, contains('Keep Vyana running'));
     expect(onboarding, contains("Let's Go!"));
     expect(onboarding, contains('completeRingOnboarding'));
@@ -131,6 +129,10 @@ void main() {
     expect(ringData, contains('setForegroundServiceEnabled'));
     expect(ringData, contains('How often the ring measures you'));
     expect(ringData, contains('How often Vyana collects it'));
+    // v1.2.0: erasing left setup, which is the same for every ring.
+    expect(ringData, contains('Erase what the ring stored'));
+    expect(onboarding, isNot(contains('deleteRingHealthData')));
+    expect(onboarding, isNot(contains('RingKind.')));
 
     final youScreen = readLib('src/screens/you_screen.dart');
     expect(youScreen, contains('Ring data'));
@@ -155,7 +157,7 @@ void main() {
     final manifest = File('scripts/release-manifest.txt').readAsStringSync();
     expect(manifest, contains('completeRingOnboarding'));
     expect(manifest, contains('ring_foreground_sync_tick'));
-    expect(manifest, contains('Checking paired PRANA ring'));
+    expect(manifest, contains('Checking paired'));
   });
 
   test('v1.1.0 Vyana 2.0 — five tabs, Nova pill, patterns, exports', () {
@@ -254,12 +256,16 @@ void main() {
 
     // No Qwen3 while the prompt does not reach it. On .litertlm the native
     // LiteRT-LM applies the chat template, and under flutter_gemma 0.13.6
-    // the Qwen3 one renders an empty user turn: 378 characters in, nothing
+    // the Qwen3 one rendered an empty user turn: 378 characters in, nothing
     // out. "What is 2 plus 2" came back "Sure! I'm here to help with
-    // anything you need". Re-test against the RunPrefillAsync log before
-    // putting one back.
+    // anything you need". The runtime is flutter_edge_ai now; have a
+    // second model answer on a real phone before putting one back.
     expect(models, isNot(contains('ModelType.qwen3')),
         reason: 'a model that is handed an empty prompt is not a choice');
+    // Gemma 4 by name: as the older family the engine keeps half precision
+    // on the GPU, where Gemma 4 copies numbers wrongly from a long prompt.
+    expect(models, contains('modelType: ModelType.gemma4,'));
+    expect(models, isNot(contains('ModelType.gemmaIt')));
     final modelManager = readLib('src/services/guide_model_manager.dart');
     expect(modelManager, contains('activeOnDeviceModel.bytes'));
     expect(manifest, isNot(contains('3.1 GB')));
@@ -440,7 +446,7 @@ void main() {
       'Set a target',
       'On my own',
       'FOR TODAY',
-      'PRANA RINGS NEAR ME',
+      'RINGS NEAR ME',
       'counts as light sleep',
     ]) {
       expect(fingerprints, contains(line));

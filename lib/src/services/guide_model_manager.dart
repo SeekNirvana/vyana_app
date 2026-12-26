@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_gemma/flutter_gemma.dart';
+import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_startup_service.dart';
+import 'device_capability_service.dart';
 import 'nova_voice_assets.dart';
 import 'on_device_models.dart';
 import 'vyana_storage_service.dart';
@@ -42,6 +43,9 @@ enum GuideModelStatus {
   failed,
 }
 
+/// Left out for a ring that gives no readiness.
+const String kReadinessPrompt = 'My readiness is low today — what should I do?';
+
 class GuidePersonaDefinition {
   final GuideKind kind;
   final String name;
@@ -56,7 +60,7 @@ class GuidePersonaDefinition {
   final String starterMessage;
   final List<String> quickPrompts;
   final String systemPrompt;
-  final ModelType flutterGemmaModelType;
+  final ModelType modelType;
   final ModelFileType modelFileType;
   final String modelDownloadUrl;
   final String? huggingFaceToken;
@@ -75,7 +79,7 @@ class GuidePersonaDefinition {
     required this.starterMessage,
     required this.quickPrompts,
     required this.systemPrompt,
-    required this.flutterGemmaModelType,
+    required this.modelType,
     required this.modelFileType,
     required this.modelDownloadUrl,
     this.huggingFaceToken,
@@ -170,7 +174,7 @@ const String kNovaListenFirstRules =
 
 
 const String _kSharedRepoId = 'google/gemma-4-e2b-it';
-const ModelType _kSharedModelType = ModelType.gemmaIt;
+const ModelType _kSharedModelType = ModelType.gemma4;
 const ModelFileType _kSharedFileType = ModelFileType.litertlm;
 const String _kSharedModelUrl =
     'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm';
@@ -200,16 +204,16 @@ String guideModelTargetPath(GuidePersonaDefinition definition) {
   );
 }
 
-/// flutter_gemma spec for the on-device bundle at [guideModelTargetPath].
+/// Runtime spec for the on-device bundle at [guideModelTargetPath].
 ///
 /// Must use a `file://` source — the model lives in Vyana storage, not
-/// flutter_gemma's app-documents directory. A bare Hugging Face URL makes
+/// the runtime's own directory. A bare Hugging Face URL makes
 /// [UnifiedModelManager.isModelInstalled] validate the wrong path.
 InferenceModelSpec guideInferenceModelSpec(GuidePersonaDefinition definition) {
   final targetPath = guideModelTargetPath(definition);
-  return InferenceModelSpec.fromLegacyUrl(
+  return InferenceModelSpec(
     name: guideInstalledModelName(definition),
-    modelUrl: 'file://$targetPath',
+    modelSource: ModelSource.file(targetPath),
     modelType: activeOnDeviceModel.modelType,
     fileType: activeOnDeviceModel.fileType,
     replacePolicy: ModelReplacePolicy.keep,
@@ -297,7 +301,7 @@ Future<String?> resolveInstalledGuideModelPath(
   }
 
   final spec = guideInferenceModelSpec(definition);
-  final filePaths = await FlutterGemmaPlugin.instance.modelManager
+  final filePaths = await FlutterEdgeAiPlugin.instance.modelManager
       .getModelFilePaths(spec);
   return guidePrimaryModelPathFromFileMap(spec, filePaths);
 }
@@ -313,16 +317,12 @@ Future<bool> validateInstalledGuideModel(
   );
 }
 
-/// Removes flutter_gemma registry entries and the Vyana on-disk bundle.
+/// Removes the runtime's registry entries and the Vyana on-disk bundle.
 Future<void> purgeInstalledGuideBundle(
   GuidePersonaDefinition definition,
 ) async {
   await AppStartupService.instance.ensureInitialized();
-  final spec = guideInferenceModelSpec(definition);
-  final manager = FlutterGemmaPlugin.instance.modelManager;
-  if (await manager.isModelInstalled(spec)) {
-    await manager.deleteModel(spec);
-  }
+  await _unregisterGuideModel(definition);
 
   final vyanaFile = File(guideModelTargetPath(definition));
   if (await vyanaFile.exists()) {
@@ -348,7 +348,7 @@ const Map<GuideKind, GuidePersonaDefinition> guidePersonaDefinitions = {
     starterMessage:
         'I\'m Nova. Tell me what\'s on your mind — how you slept, how you feel, a dream, a plan for today — and we\'ll find one focused next step.',
     quickPrompts: [
-      'My readiness is low today — what should I do?',
+      kReadinessPrompt,
       'I woke at 3am again. What might be going on?',
       'Help me settle in the next four minutes.',
       'I keep dreaming about water — what could it mean?',
@@ -360,7 +360,7 @@ const Map<GuideKind, GuidePersonaDefinition> guidePersonaDefinitions = {
     // first now, and the DATA/LOOKUP blocks give her something to answer
     // with. About half the tokens of the old prompt.
     systemPrompt: kNovaSystemPrompt,
-    flutterGemmaModelType: _kSharedModelType,
+    modelType: _kSharedModelType,
     modelFileType: _kSharedFileType,
     modelDownloadUrl: _kSharedModelUrl,
     huggingFaceToken: null,
@@ -452,7 +452,9 @@ class GuideModelManager extends ChangeNotifier {
   bool get streamingEnabled => Platform.isIOS ? false : _streamingEnabled;
 
   /// The shared bundle is ready once any persona reports ready.
-  bool get modelReady => activeGuideKinds.any((kind) => _states[kind]!.isReady);
+  bool get modelReady =>
+      runtimeAvailable &&
+      activeGuideKinds.any((kind) => _states[kind]!.isReady);
 
   bool get allModelsReady =>
       activeGuideKinds.every((kind) => _states[kind]!.isReady);
@@ -470,7 +472,11 @@ class GuideModelManager extends ChangeNotifier {
     return null;
   }
 
-  bool get runtimeAvailable => true;
+  /// Whether this phone can run a model at all: see
+  /// [DeviceCapabilityService.runsOnDeviceModel]. True until the phone has
+  /// answered, so no one sees a warning that is about to go away.
+  bool get runtimeAvailable => _runtimeAvailable;
+  bool _runtimeAvailable = true;
 
   GuideModelState stateFor(GuideKind kind) => _states[kind]!;
 
@@ -499,6 +505,8 @@ class GuideModelManager extends ChangeNotifier {
 
   Future<void> _initialize() async {
     try {
+      _runtimeAvailable =
+          await DeviceCapabilityService.instance.runsOnDeviceModel();
       await VyanaStorageService.instance.ensureReady();
       if (!VyanaStorageService.instance.isReady) {
         _globalError = VyanaStorageService.instance.failureReason ??
@@ -550,7 +558,7 @@ class GuideModelManager extends ChangeNotifier {
 
     try {
       await AppStartupService.instance.ensureInitialized();
-      final manager = FlutterGemmaPlugin.instance.modelManager;
+      final manager = FlutterEdgeAiPlugin.instance.modelManager;
       final isInstalled = await manager.isModelInstalled(spec);
 
       if (!isInstalled) {
@@ -651,7 +659,7 @@ class GuideModelManager extends ChangeNotifier {
 
       await registerGuideModelAtPath(definition);
 
-      final manager = FlutterGemmaPlugin.instance.modelManager;
+      final manager = FlutterEdgeAiPlugin.instance.modelManager;
       final installedNow = await manager.isModelInstalled(spec);
       final validNow = await validateInstalledGuideModel(definition);
       final isReady = installedNow && validNow;
@@ -706,11 +714,10 @@ class GuideModelManager extends ChangeNotifier {
   /// Deletes the shared bundle, marking every persona as missing.
   Future<void> deleteModel(GuideKind kind) async {
     final state = _states[kind]!;
-    final spec = guideInferenceModelSpec(state.definition);
 
     try {
       await AppStartupService.instance.ensureInitialized();
-      await FlutterGemmaPlugin.instance.modelManager.deleteModel(spec);
+      await _unregisterGuideModel(state.definition);
 
       final modelFile = File(guideModelTargetPath(state.definition));
       if (await modelFile.exists()) {
@@ -908,26 +915,34 @@ Future<void> registerGuideModelAtPath(GuidePersonaDefinition definition) async {
     throw StateError('Guide model file not found at $targetPath');
   }
 
-  final spec = guideInferenceModelSpec(definition);
-  final manager = FlutterGemmaPlugin.instance.modelManager;
-
-  if (await manager.isModelInstalled(spec)) {
-    final existing = await resolveInstalledGuideModelPath(definition);
-    if (existing == targetPath &&
-        await validateInstalledGuideModel(definition)) {
-      manager.setActiveModel(spec);
-      return;
-    }
-    await manager.deleteModel(spec);
+  // Already the active model, from this file and as this kind of model:
+  // nothing to do. The kind matters — a phone set up before v1.2.0 has it
+  // recorded as the older Gemma family.
+  final manager = FlutterEdgeAiPlugin.instance.modelManager;
+  final active = manager.activeInferenceModel;
+  if (active is InferenceModelSpec &&
+      active.modelType == activeOnDeviceModel.modelType &&
+      active.fileType == activeOnDeviceModel.fileType &&
+      active.modelSource == ModelSource.file(targetPath) &&
+      await manager.isModelInstalled(active)) {
+    return;
   }
 
-  final installed = await FlutterGemma.installModel(
+  // Only records where the file is and makes it active; the file is Vyana's
+  // own and is neither copied nor moved.
+  await FlutterEdgeAi.installModel(
     modelType: activeOnDeviceModel.modelType,
     fileType: activeOnDeviceModel.fileType,
   ).fromFile(targetPath).install();
+}
 
-  // Keep the active spec aligned with the FileSource path used at install time.
-  manager.setActiveModel(installed.spec);
+/// Closes the model if it is loaded and drops the runtime's record of it.
+/// The file itself stays: whoever calls this deletes it.
+Future<void> _unregisterGuideModel(GuidePersonaDefinition definition) async {
+  final name = guideInstalledModelFileName(definition);
+  if (await FlutterEdgeAi.isModelInstalled(name)) {
+    await FlutterEdgeAi.uninstallModel(name);
+  }
 }
 
 Future<void> ensureGuideModelRegistered(GuidePersonaDefinition definition) async {

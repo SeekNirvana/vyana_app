@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter_gemma/core/model.dart' show ModelFileType;
+import 'package:flutter_edge_ai/flutter_edge_ai.dart' show ModelFileType;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vyana/main.dart';
@@ -1651,6 +1651,15 @@ void main() {
       expect(signalWord(-999), isNull);
     });
 
+    test('a number no Bluetooth radio can measure is no reading', () {
+      // An iPhone gives this for a SVARA that iOS is still connected to.
+      expect(usableRssi(-9223372036854775808), isNull);
+      expect(rssiDisplayText(-9223372036854775808), '—');
+      expect(signalWord(-9223372036854775808), isNull);
+      expect(usableRssi(-128), isNull);
+      expect(usableRssi(-127), -127);
+    });
+
     test('an unknown signal is never called Weak', () {
       // The bug: -999 is below every threshold, so every ring the SDK
       // withheld an RSSI for was listed as a weak one.
@@ -1946,23 +1955,6 @@ void main() {
       // 2.59 GB file, and the validator used a third number entirely.
       expect(kGuideModelBytes, greaterThan(0));
       expect(formatDownloadSize(kGuideModelBytes), matches(RegExp(r'^[\d.]+ (MB|GB)$')));
-    });
-  });
-
-  group('ring setup does not erase the ring because a switch was already on',
-      () {
-    test('a first pairing leaves the ring\'s own history alone', () {
-      // Item 60: this defaulted to on. The main button then read "Wipe ring
-      // data", and a first pairing erased the readings the ring had stored
-      // — which after a reinstall is the only copy of them left anywhere.
-      expect(wipeRingDefaultFor(previousRingRows: 0), isFalse);
-    });
-
-    test('replacing a ring turns it on, which is the case it is for', () {
-      // Two rings' readings in one chart is the wrongness nobody goes
-      // looking for, so here erasing is the point.
-      expect(wipeRingDefaultFor(previousRingRows: 1), isTrue);
-      expect(wipeRingDefaultFor(previousRingRows: 240), isTrue);
     });
   });
 

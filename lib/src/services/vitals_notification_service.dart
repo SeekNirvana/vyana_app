@@ -59,6 +59,11 @@ void sitStillResponseInBackground(NotificationResponse response) {
   unawaited(markSitStillAnswered());
 }
 
+/// The out-of-reach alert for a ring that takes no readings.
+const String kRingAwayTitle = 'Your ring is out of reach';
+const String kRingAwayBody =
+    'It has been away for two hours. Open Vyana with it near to reconnect.';
+
 class VitalsNotificationService {
   VitalsNotificationService._();
 
@@ -120,7 +125,7 @@ class VitalsNotificationService {
         ],
       );
       await _plugin.initialize(
-        InitializationSettings(android: android, iOS: darwin),
+        settings: InitializationSettings(android: android, iOS: darwin),
         onDidReceiveNotificationResponse: _onResponse,
         onDidReceiveBackgroundNotificationResponse:
             sitStillResponseInBackground,
@@ -193,10 +198,10 @@ class VitalsNotificationService {
     );
     try {
       await _plugin.show(
-        4308,
-        "Looks like you've been sitting still for 2 hours",
-        'Time for a break?',
-        details,
+        id: 4308,
+        title: "Looks like you've been sitting still for 2 hours",
+        body: 'Time for a break?',
+        notificationDetails: details,
         payload: kSitStillPayload,
       );
     } on Object catch (error) {
@@ -211,8 +216,8 @@ class VitalsNotificationService {
     if (_tzReady) return true;
     try {
       tzdata.initializeTimeZones();
-      final name = await FlutterTimezone.getLocalTimezone();
-      tz.setLocalLocation(tz.getLocation(name));
+      final zone = await FlutterTimezone.getLocalTimezone();
+      tz.setLocalLocation(tz.getLocation(zone.identifier));
       _tzReady = true;
     } on Object catch (error) {
       debugPrint('[VitalsNotificationService] timezone init failed: $error');
@@ -254,11 +259,11 @@ class VitalsNotificationService {
     if (!at.isAfter(DateTime.now())) return;
     try {
       await _plugin.zonedSchedule(
-        id,
-        title,
-        body,
-        tz.TZDateTime.from(at, tz.local),
-        _alertDetails(body),
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: tz.TZDateTime.from(at, tz.local),
+        notificationDetails: _alertDetails(body),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     } on Object catch (error) {
@@ -283,27 +288,32 @@ class VitalsNotificationService {
 
   Future<void> cancelPracticeEnd() async {
     try {
-      await _plugin.cancel(_practiceEndId);
+      await _plugin.cancel(id: _practiceEndId);
     } on Object catch (_) {}
   }
 
   /// Bug 6 (2): the stale-ring alert, scheduled for lastSync + 24h and
   /// re-scheduled on every successful sync, so it fires even when the app
   /// never runs in between.
-  Future<void> scheduleStaleRingAlert(DateTime lastSync) async {
+  Future<void> scheduleStaleRingAlert(
+    DateTime lastSync, {
+    bool tracksBody = true,
+  }) async {
     await cancelStaleRingAlert();
     await _scheduleAt(
       id: _staleRingId,
       at: lastSync.add(const Duration(hours: 24)),
       title: 'Your ring has not synced for a day',
-      body: "Today's readiness is missing. Open Vyana with the ring nearby "
-          'to catch up.',
+      body: tracksBody
+          ? "Today's readiness is missing. Open Vyana with the ring nearby "
+              'to catch up.'
+          : 'Open Vyana with the ring nearby to catch up.',
     );
   }
 
   Future<void> cancelStaleRingAlert() async {
     try {
-      await _plugin.cancel(_staleRingId);
+      await _plugin.cancel(id: _staleRingId);
     } on Object catch (_) {}
   }
 
@@ -315,14 +325,19 @@ class VitalsNotificationService {
   /// moment, so the OS can deliver it with the app dead, on both platforms,
   /// with no isolate that would have no Bluetooth connection to inspect
   /// anyway. Cancelled the moment the ring is confirmed back.
-  Future<void> scheduleRingOfflineAlert(DateTime lastConnected) async {
+  Future<void> scheduleRingOfflineAlert(
+    DateTime lastConnected, {
+    bool tracksBody = true,
+  }) async {
     await cancelRingOfflineAlert();
     await _scheduleAt(
       id: _ringOfflineId,
       at: lastConnected.add(const Duration(hours: 2)),
-      title: 'Nothing is reading you right now',
-      body: 'Your ring has been out of reach for two hours — the readings it '
-          'takes now are not reaching your phone.',
+      title: tracksBody ? 'Nothing is reading you right now' : kRingAwayTitle,
+      body: tracksBody
+          ? 'Your ring has been out of reach for two hours — the readings it '
+              'takes now are not reaching your phone.'
+          : kRingAwayBody,
     );
   }
 
@@ -345,7 +360,7 @@ class VitalsNotificationService {
 
   Future<void> cancelPlanReminder() async {
     try {
-      await _plugin.cancel(_planReminderId);
+      await _plugin.cancel(id: _planReminderId);
     } on Object catch (_) {}
   }
 
@@ -362,7 +377,7 @@ class VitalsNotificationService {
     // ([_planReminderId]), not a ring alert, and unpairing used to drop it.
     for (final id in kRingAlertNotificationIds) {
       try {
-        await _plugin.cancel(id);
+        await _plugin.cancel(id: id);
       } on Object catch (_) {
         // One that was never scheduled is not an error.
       }
@@ -371,7 +386,7 @@ class VitalsNotificationService {
 
   Future<void> cancelRingOfflineAlert() async {
     try {
-      await _plugin.cancel(_ringOfflineId);
+      await _plugin.cancel(id: _ringOfflineId);
     } on Object catch (_) {}
   }
 
@@ -398,7 +413,7 @@ class VitalsNotificationService {
 
   Future<void> cancelOvernightBattery() async {
     try {
-      await _plugin.cancel(_overnightBatteryId);
+      await _plugin.cancel(id: _overnightBatteryId);
     } on Object catch (_) {}
   }
 
@@ -563,7 +578,7 @@ class VitalsNotificationService {
 
   Future<void> cancelProgress() async {
     try {
-      await _plugin.cancel(_progressId);
+      await _plugin.cancel(id: _progressId);
     } on Object catch (_) {}
   }
 
@@ -574,7 +589,12 @@ class VitalsNotificationService {
     NotificationDetails details,
   ) async {
     try {
-      await _plugin.show(id, title, body, details);
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: details,
+      );
     } on Object catch (error) {
       debugPrint('[VitalsNotificationService] show failed: $error');
     }

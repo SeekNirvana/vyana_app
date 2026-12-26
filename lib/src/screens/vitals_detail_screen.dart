@@ -105,8 +105,16 @@ class _VitalsDetailScreenState extends State<VitalsDetailScreen> {
                   // Bug 25 (1): say which value this is. Without it the big
                   // number looks like the reading just taken, and a spot
                   // measurement that did not move it looked like a failure.
-                  caption: _heroCaption(metric, meta.caption),
-                  spot: _latestLine(controller, metric, meta.unit, points),
+                  caption: !controller.tracksBody &&
+                          meta.caption == 'Latest' &&
+                          points.isNotEmpty
+                      ? 'Latest · ${_clockOrDate(points.last.time)}'
+                      : _isAsked(controller, metric)
+                      ? meta.caption
+                      : _heroCaption(metric, meta.caption),
+                  spot: _isAsked(controller, metric)
+                      ? null
+                      : _latestLine(controller, metric, meta.unit, points),
                 ),
                 const SizedBox(height: 16),
                 if (points.length >= 2) ...[
@@ -136,7 +144,13 @@ class _VitalsDetailScreenState extends State<VitalsDetailScreen> {
                   ),
                   const SizedBox(height: 14),
                 ],
-                if (points.isEmpty)
+                if (points.isEmpty && !controller.tracksBody)
+                  const EmptyState(
+                    icon: Icons.touch_app_outlined,
+                    text: 'No readings yet. Wear your ring snugly and take '
+                        'one below.',
+                  )
+                else if (points.isEmpty)
                   AccessDeniedPanel(
                     title: 'No history yet',
                     message:
@@ -192,8 +206,8 @@ class _VitalsDetailScreenState extends State<VitalsDetailScreen> {
                     ),
                   ),
               ],
-              // Bug 24: Stress is derived from HRV — the ring stores no
-              // stress series — but its button asked the ring for a pressure
+              // Bug 24: Stress comes with the ring's history, worked out from
+              // HRV on PRANA — but its button asked the ring for a pressure
               // measurement this page never shows. It spun, finished, and
               // nothing changed. Stress is also not a moment reading: it
               // describes a stretch of time.
@@ -214,7 +228,23 @@ class _VitalsDetailScreenState extends State<VitalsDetailScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        meta.footnote,
+                        metric == VitalsMetricKind.stress &&
+                                controller.ringKind == RingKind.svara
+                            ? 'A lower figure means calmer. It refreshes each '
+                                'time Vyana syncs with your ring.'
+                            : controller.tracksBody
+                            ? meta.footnote
+                            : const {
+                                VitalsMetricKind.steps,
+                                VitalsMetricKind.distance,
+                                VitalsMetricKind.calories,
+                              }.contains(metric)
+                            ? 'Your ring counts by itself. Vyana reads the '
+                                "day's total whenever the ring is near."
+                            : 'Your ring measures this when you ask it to. '
+                                'What it takes by itself arrives while it is '
+                                'near your phone. Vyana keeps the readings on '
+                                'this phone for 90 days.',
                         style: VyanaType.bodySm.copyWith(
                           color: t.textSec,
                           height: 1.5,
@@ -327,11 +357,14 @@ class _StepsDetailBody extends StatelessWidget {
                     value: formatDistanceMeters(dashboard.todayDistanceMeters),
                   ),
                   const SizedBox(width: 12),
-                  _StepStat(
-                    label: 'Calories',
-                    value: '${dashboard.todayCalories}',
-                  ),
-                  const SizedBox(width: 12),
+                  // Some rings count steps and leave this at zero.
+                  if (controller.tracksBody || dashboard.todayCalories > 0) ...[
+                    _StepStat(
+                      label: 'Calories',
+                      value: '${dashboard.todayCalories}',
+                    ),
+                    const SizedBox(width: 12),
+                  ],
                   _StepStat(
                     label: 'Goal',
                     value: '${kStepStreakGoal ~/ 1000}k',
@@ -773,7 +806,7 @@ String _clockOrDate(DateTime at) {
   if (kind != VitalsMetricKind.heartRate && kind != VitalsMetricKind.hrv) {
     return null;
   }
-  final outcome = controller.lastMeasurement;
+  final outcome = _lastOutcomeOf(kind, controller);
   if (outcome != null &&
       outcome.captured &&
       outcome.value != null &&
@@ -807,7 +840,8 @@ String _heroValue(
     VitalsMetricKind.temperature,
     VitalsMetricKind.glucose,
   };
-  if (latestKinds.contains(kind) && points.isNotEmpty) {
+  if ((latestKinds.contains(kind) || _isAsked(controller, kind)) &&
+      points.isNotEmpty) {
     final label = points.last.label;
     final suffix = ' $unit';
     return unit.isNotEmpty && label.endsWith(suffix)
@@ -816,6 +850,11 @@ String _heroValue(
   }
   return _currentValue(controller, kind);
 }
+
+/// The heart rate of a ring that measures only when asked: a moment's value,
+/// not the day's.
+bool _isAsked(RingController controller, VitalsMetricKind kind) =>
+    kind == VitalsMetricKind.heartRate && !controller.tracksBody;
 
 String _currentValue(RingController controller, VitalsMetricKind kind) {
   final v = controller.vitals;
@@ -848,7 +887,7 @@ String _currentValue(RingController controller, VitalsMetricKind kind) {
 }
 
 /// Qualitative stress "rhythm": a waveform banded into Calm / Activated /
-/// Stressed, coloured by zone. Values are 0–100 stress levels derived from HRV.
+/// Stressed, coloured by zone. Values are 0–100 stress levels.
 class _StressBandChart extends StatelessWidget {
   const _StressBandChart({required this.points});
 
@@ -1021,7 +1060,6 @@ MeasurementAction? _retestActionFor(
     VitalsMetricKind.temperature =>
       DeviceAppControlMeasureHealthDataType.bodyTemperature,
     VitalsMetricKind.hrv => DeviceAppControlMeasureHealthDataType.hrv,
-    VitalsMetricKind.stress => DeviceAppControlMeasureHealthDataType.pressure,
     VitalsMetricKind.glucose => DeviceAppControlMeasureHealthDataType.bloodGlucose,
     _ => null,
   };
@@ -1036,7 +1074,7 @@ MeasurementAction? _retestActionFor(
 
 /// Bug 24: what stands where Stress's "Take a new reading" button was. One
 /// grey line saying where the number comes from, linking to the page where a
-/// reading actually changes it.
+/// reading actually changes it. No reading changes a SVARA's own figure.
 class _StressSourceNote extends StatelessWidget {
   const _StressSourceNote({required this.controller});
 
@@ -1045,27 +1083,47 @@ class _StressSourceNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.vyana;
+    final fromRing = controller.ringKind == RingKind.svara;
     return Panel(
       pad: 14,
-      onTap: () => openVitalDetail(context, controller, VitalsMetricKind.hrv),
+      onTap: fromRing
+          ? null
+          : () => openVitalDetail(context, controller, VitalsMetricKind.hrv),
       child: Row(
         children: [
           Expanded(
             child: Text(
-              'Stress is worked out from your HRV through the day. Take an '
-              'HRV reading to update it.',
+              fromRing
+                  ? 'Your ring works stress out itself and keeps it with '
+                      'its other readings through the day.'
+                  : 'Stress is worked out from your HRV through the day. '
+                      'Take an HRV reading to update it.',
               style: VyanaType.caption.copyWith(
                 color: t.textSec,
                 height: 1.45,
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          VyanaIcon('chevR', size: 17, color: t.textMuted),
+          if (!fromRing) ...[
+            const SizedBox(width: 8),
+            VyanaIcon('chevR', size: 17, color: t.textMuted),
+          ],
         ],
       ),
     );
   }
+}
+
+/// The last measurement, if it was of [kind]. Another one's value would be
+/// shown as this one's.
+MeasurementOutcome? _lastOutcomeOf(
+  VitalsMetricKind kind,
+  RingController controller,
+) {
+  final outcome = controller.lastMeasurement;
+  return outcome?.type == _retestActionFor(kind, controller)?.type
+      ? outcome
+      : null;
 }
 
 class _RetestButton extends StatelessWidget {
@@ -1082,49 +1140,62 @@ class _RetestButton extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final busy = controller.isMeasuring || controller.allVitalsRunning;
-        final canRun = controller.isConnected && !busy;
-        // Bug 15 (2): the result stays on the button after it finishes, so a
-        // clean reading and a failed one no longer look the same.
-        final outcome = controller.lastMeasurement;
-        final showResult = !busy && outcome != null;
+        // Bug 15 (2): the result stays on the card after it finishes, so a
+        // clean reading and a failed one no longer look the same. Item 150
+        // (2): it also stays until the next reading has started on the ring.
+        final outcome = _lastOutcomeOf(metric, controller);
+        final isStarting = controller.isStartingReading;
+        final showResult = outcome != null && (!busy || isStarting);
         // A reading only counts as a success if it actually produced a
         // number — see bug 25 (2) below.
         final success =
-            (outcome?.captured ?? false) && outcome?.value != null;
+            showResult && outcome.captured && outcome.value != null;
+        final notice = busy ? null : controller.readingNotice;
 
         final String title;
-        final String subtitle;
-        if (busy) {
-          title = 'Measuring…';
-          subtitle = controller.testStatus.isEmpty
-              ? 'Keep the ring on and still.'
-              : controller.testStatus;
-        } else if (showResult && success) {
+        String subtitle;
+        if (success) {
           title = 'New reading · ${outcome.value}${unit.isEmpty ? '' : ' $unit'}';
           subtitle = 'Taken at ${outcome.clockLabel}';
         } else if (showResult) {
           // Bug 25 (2): a measurement that captured nothing used to read
           // "Saved at 09:31." — a success message with no number in it. If
           // there is no value there is nothing to report but the failure.
-          title = 'Take a new reading';
-          subtitle =
-              "Couldn't get a reading. Keep the ring snug and try again.";
+          title = "Couldn't get a reading";
+          subtitle = 'Keep the ring snug and try again.';
+        } else if (busy) {
+          title = 'Measuring…';
+          subtitle = controller.allVitalsRunning
+              ? controller.allVitalsMessage ?? 'Keep the ring on and still.'
+              : isStarting
+              ? 'Starting…'
+              : controller.hasFirstValue
+              ? 'First value received. Keep still while it settles.'
+              : 'Keep the ring on and still.';
         } else {
           title = 'Take a new reading';
-          subtitle = controller.isConnected
-              ? 'Runs a ${action.label.toLowerCase()} measurement on the ring now.'
-              : 'Connect the ring to retest.';
+          subtitle = notice ??
+              (controller.isConnected
+                  ? 'Runs a ${action.labelInSentence} measurement on the ring '
+                      'now.'
+                  : 'Connect the ring to retest.');
+        }
+        if (showResult) {
+          if (isStarting) subtitle = 'Starting another reading…';
+          if (notice != null) subtitle = notice;
         }
 
+        final canStart = controller.isConnected && !busy;
+        void start() => unawaited(controller.runMeasurement(action));
         return Panel(
           pad: 14,
-          // Still tappable after a failure, so retrying is one tap.
-          onTap: canRun ? () => unawaited(controller.runMeasurement(action)) : null,
+          // Item 150 (1): a stray touch must not replace a result.
+          onTap: canStart && !showResult ? start : null,
           child: Row(
             children: [
               VyanaIconBadge(
-                name: showResult && success ? 'check' : 'refresh',
-                color: showResult && success ? t.green : t.heading,
+                name: success ? 'check' : 'refresh',
+                color: success ? t.green : t.heading,
               ),
               const SizedBox(width: 13),
               Expanded(
@@ -1135,7 +1206,7 @@ class _RetestButton extends StatelessWidget {
                     Text(
                       title,
                       style: VyanaType.label.copyWith(
-                        color: showResult && success ? t.green : t.text,
+                        color: success ? t.green : t.text,
                       ),
                     ),
                     const SizedBox(height: 3),
@@ -1143,17 +1214,63 @@ class _RetestButton extends StatelessWidget {
                       subtitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: VyanaType.caption.copyWith(color: t.textSec, height: 1.4),
+                      style: VyanaType.caption.copyWith(
+                        color: t.textSec,
+                        height: 1.4,
+                      ),
                     ),
+                    if (canStart && showResult)
+                      _ReadingLink('Take another reading', onTap: start),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              VyanaIcon('chevR', size: 17, color: t.textMuted),
+              if (busy && controller.canCancelReading)
+                _ReadingLink(
+                  'Cancel',
+                  onTap: () => unawaited(controller.cancelReading()),
+                )
+              else if (!busy && !showResult)
+                VyanaIcon('chevR', size: 17, color: t.textMuted),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+class _ReadingLink extends StatelessWidget {
+  const _ReadingLink(this.label, {required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.vyana;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(
+              label,
+              style: VyanaType.caption.copyWith(
+                color: t.heading,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -1219,6 +1219,539 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessageRow> {
   }
 }
 
+class $VoiceNotesTable extends VoiceNotes
+    with TableInfo<$VoiceNotesTable, VoiceNoteRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VoiceNotesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _recordedAtMeta = const VerificationMeta(
+    'recordedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> recordedAt = GeneratedColumn<DateTime>(
+    'recorded_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _durationMsMeta = const VerificationMeta(
+    'durationMs',
+  );
+  @override
+  late final GeneratedColumn<int> durationMs = GeneratedColumn<int>(
+    'duration_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileNameMeta = const VerificationMeta(
+    'fileName',
+  );
+  @override
+  late final GeneratedColumn<String> fileName = GeneratedColumn<String>(
+    'file_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ringRecordingIdMeta = const VerificationMeta(
+    'ringRecordingId',
+  );
+  @override
+  late final GeneratedColumn<String> ringRecordingId = GeneratedColumn<String>(
+    'ring_recording_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _transcriptMeta = const VerificationMeta(
+    'transcript',
+  );
+  @override
+  late final GeneratedColumn<String> transcript = GeneratedColumn<String>(
+    'transcript',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    recordedAt,
+    createdAt,
+    durationMs,
+    fileName,
+    source,
+    ringRecordingId,
+    transcript,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'voice_notes';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VoiceNoteRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('recorded_at')) {
+      context.handle(
+        _recordedAtMeta,
+        recordedAt.isAcceptableOrUnknown(data['recorded_at']!, _recordedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordedAtMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('duration_ms')) {
+      context.handle(
+        _durationMsMeta,
+        durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_durationMsMeta);
+    }
+    if (data.containsKey('file_name')) {
+      context.handle(
+        _fileNameMeta,
+        fileName.isAcceptableOrUnknown(data['file_name']!, _fileNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fileNameMeta);
+    }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceMeta);
+    }
+    if (data.containsKey('ring_recording_id')) {
+      context.handle(
+        _ringRecordingIdMeta,
+        ringRecordingId.isAcceptableOrUnknown(
+          data['ring_recording_id']!,
+          _ringRecordingIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('transcript')) {
+      context.handle(
+        _transcriptMeta,
+        transcript.isAcceptableOrUnknown(data['transcript']!, _transcriptMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  VoiceNoteRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VoiceNoteRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      recordedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}recorded_at'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      durationMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}duration_ms'],
+      )!,
+      fileName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_name'],
+      )!,
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      ringRecordingId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ring_recording_id'],
+      ),
+      transcript: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}transcript'],
+      ),
+    );
+  }
+
+  @override
+  $VoiceNotesTable createAlias(String alias) {
+    return $VoiceNotesTable(attachedDatabase, alias);
+  }
+}
+
+class VoiceNoteRow extends DataClass implements Insertable<VoiceNoteRow> {
+  final String id;
+
+  /// When it was said.
+  final DateTime recordedAt;
+  final DateTime createdAt;
+  final int durationMs;
+  final String fileName;
+
+  /// `hold` for a hold of the ring's button, `ring` for a recording the ring
+  /// kept.
+  final String source;
+
+  /// The ring's own id for one of its recordings, so that the same one copied
+  /// twice is one note.
+  final String? ringRecordingId;
+  final String? transcript;
+  const VoiceNoteRow({
+    required this.id,
+    required this.recordedAt,
+    required this.createdAt,
+    required this.durationMs,
+    required this.fileName,
+    required this.source,
+    this.ringRecordingId,
+    this.transcript,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['recorded_at'] = Variable<DateTime>(recordedAt);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['duration_ms'] = Variable<int>(durationMs);
+    map['file_name'] = Variable<String>(fileName);
+    map['source'] = Variable<String>(source);
+    if (!nullToAbsent || ringRecordingId != null) {
+      map['ring_recording_id'] = Variable<String>(ringRecordingId);
+    }
+    if (!nullToAbsent || transcript != null) {
+      map['transcript'] = Variable<String>(transcript);
+    }
+    return map;
+  }
+
+  VoiceNotesCompanion toCompanion(bool nullToAbsent) {
+    return VoiceNotesCompanion(
+      id: Value(id),
+      recordedAt: Value(recordedAt),
+      createdAt: Value(createdAt),
+      durationMs: Value(durationMs),
+      fileName: Value(fileName),
+      source: Value(source),
+      ringRecordingId: ringRecordingId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ringRecordingId),
+      transcript: transcript == null && nullToAbsent
+          ? const Value.absent()
+          : Value(transcript),
+    );
+  }
+
+  factory VoiceNoteRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VoiceNoteRow(
+      id: serializer.fromJson<String>(json['id']),
+      recordedAt: serializer.fromJson<DateTime>(json['recordedAt']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      durationMs: serializer.fromJson<int>(json['durationMs']),
+      fileName: serializer.fromJson<String>(json['fileName']),
+      source: serializer.fromJson<String>(json['source']),
+      ringRecordingId: serializer.fromJson<String?>(json['ringRecordingId']),
+      transcript: serializer.fromJson<String?>(json['transcript']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'recordedAt': serializer.toJson<DateTime>(recordedAt),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'durationMs': serializer.toJson<int>(durationMs),
+      'fileName': serializer.toJson<String>(fileName),
+      'source': serializer.toJson<String>(source),
+      'ringRecordingId': serializer.toJson<String?>(ringRecordingId),
+      'transcript': serializer.toJson<String?>(transcript),
+    };
+  }
+
+  VoiceNoteRow copyWith({
+    String? id,
+    DateTime? recordedAt,
+    DateTime? createdAt,
+    int? durationMs,
+    String? fileName,
+    String? source,
+    Value<String?> ringRecordingId = const Value.absent(),
+    Value<String?> transcript = const Value.absent(),
+  }) => VoiceNoteRow(
+    id: id ?? this.id,
+    recordedAt: recordedAt ?? this.recordedAt,
+    createdAt: createdAt ?? this.createdAt,
+    durationMs: durationMs ?? this.durationMs,
+    fileName: fileName ?? this.fileName,
+    source: source ?? this.source,
+    ringRecordingId: ringRecordingId.present
+        ? ringRecordingId.value
+        : this.ringRecordingId,
+    transcript: transcript.present ? transcript.value : this.transcript,
+  );
+  VoiceNoteRow copyWithCompanion(VoiceNotesCompanion data) {
+    return VoiceNoteRow(
+      id: data.id.present ? data.id.value : this.id,
+      recordedAt: data.recordedAt.present
+          ? data.recordedAt.value
+          : this.recordedAt,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      durationMs: data.durationMs.present
+          ? data.durationMs.value
+          : this.durationMs,
+      fileName: data.fileName.present ? data.fileName.value : this.fileName,
+      source: data.source.present ? data.source.value : this.source,
+      ringRecordingId: data.ringRecordingId.present
+          ? data.ringRecordingId.value
+          : this.ringRecordingId,
+      transcript: data.transcript.present
+          ? data.transcript.value
+          : this.transcript,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VoiceNoteRow(')
+          ..write('id: $id, ')
+          ..write('recordedAt: $recordedAt, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('fileName: $fileName, ')
+          ..write('source: $source, ')
+          ..write('ringRecordingId: $ringRecordingId, ')
+          ..write('transcript: $transcript')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    recordedAt,
+    createdAt,
+    durationMs,
+    fileName,
+    source,
+    ringRecordingId,
+    transcript,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VoiceNoteRow &&
+          other.id == this.id &&
+          other.recordedAt == this.recordedAt &&
+          other.createdAt == this.createdAt &&
+          other.durationMs == this.durationMs &&
+          other.fileName == this.fileName &&
+          other.source == this.source &&
+          other.ringRecordingId == this.ringRecordingId &&
+          other.transcript == this.transcript);
+}
+
+class VoiceNotesCompanion extends UpdateCompanion<VoiceNoteRow> {
+  final Value<String> id;
+  final Value<DateTime> recordedAt;
+  final Value<DateTime> createdAt;
+  final Value<int> durationMs;
+  final Value<String> fileName;
+  final Value<String> source;
+  final Value<String?> ringRecordingId;
+  final Value<String?> transcript;
+  final Value<int> rowid;
+  const VoiceNotesCompanion({
+    this.id = const Value.absent(),
+    this.recordedAt = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.durationMs = const Value.absent(),
+    this.fileName = const Value.absent(),
+    this.source = const Value.absent(),
+    this.ringRecordingId = const Value.absent(),
+    this.transcript = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VoiceNotesCompanion.insert({
+    required String id,
+    required DateTime recordedAt,
+    required DateTime createdAt,
+    required int durationMs,
+    required String fileName,
+    required String source,
+    this.ringRecordingId = const Value.absent(),
+    this.transcript = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       recordedAt = Value(recordedAt),
+       createdAt = Value(createdAt),
+       durationMs = Value(durationMs),
+       fileName = Value(fileName),
+       source = Value(source);
+  static Insertable<VoiceNoteRow> custom({
+    Expression<String>? id,
+    Expression<DateTime>? recordedAt,
+    Expression<DateTime>? createdAt,
+    Expression<int>? durationMs,
+    Expression<String>? fileName,
+    Expression<String>? source,
+    Expression<String>? ringRecordingId,
+    Expression<String>? transcript,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (recordedAt != null) 'recorded_at': recordedAt,
+      if (createdAt != null) 'created_at': createdAt,
+      if (durationMs != null) 'duration_ms': durationMs,
+      if (fileName != null) 'file_name': fileName,
+      if (source != null) 'source': source,
+      if (ringRecordingId != null) 'ring_recording_id': ringRecordingId,
+      if (transcript != null) 'transcript': transcript,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VoiceNotesCompanion copyWith({
+    Value<String>? id,
+    Value<DateTime>? recordedAt,
+    Value<DateTime>? createdAt,
+    Value<int>? durationMs,
+    Value<String>? fileName,
+    Value<String>? source,
+    Value<String?>? ringRecordingId,
+    Value<String?>? transcript,
+    Value<int>? rowid,
+  }) {
+    return VoiceNotesCompanion(
+      id: id ?? this.id,
+      recordedAt: recordedAt ?? this.recordedAt,
+      createdAt: createdAt ?? this.createdAt,
+      durationMs: durationMs ?? this.durationMs,
+      fileName: fileName ?? this.fileName,
+      source: source ?? this.source,
+      ringRecordingId: ringRecordingId ?? this.ringRecordingId,
+      transcript: transcript ?? this.transcript,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (recordedAt.present) {
+      map['recorded_at'] = Variable<DateTime>(recordedAt.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (durationMs.present) {
+      map['duration_ms'] = Variable<int>(durationMs.value);
+    }
+    if (fileName.present) {
+      map['file_name'] = Variable<String>(fileName.value);
+    }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (ringRecordingId.present) {
+      map['ring_recording_id'] = Variable<String>(ringRecordingId.value);
+    }
+    if (transcript.present) {
+      map['transcript'] = Variable<String>(transcript.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VoiceNotesCompanion(')
+          ..write('id: $id, ')
+          ..write('recordedAt: $recordedAt, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('fileName: $fileName, ')
+          ..write('source: $source, ')
+          ..write('ringRecordingId: $ringRecordingId, ')
+          ..write('transcript: $transcript, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $ActivitySessionsTable extends ActivitySessions
     with TableInfo<$ActivitySessionsTable, SessionRow> {
   @override
@@ -9744,6 +10277,7 @@ abstract class _$VyanaDatabase extends GeneratedDatabase {
   late final $WeeklyPlansTable weeklyPlans = $WeeklyPlansTable(this);
   late final $ChatSessionsTable chatSessions = $ChatSessionsTable(this);
   late final $ChatMessagesTable chatMessages = $ChatMessagesTable(this);
+  late final $VoiceNotesTable voiceNotes = $VoiceNotesTable(this);
   late final $ActivitySessionsTable activitySessions = $ActivitySessionsTable(
     this,
   );
@@ -9775,6 +10309,7 @@ abstract class _$VyanaDatabase extends GeneratedDatabase {
     weeklyPlans,
     chatSessions,
     chatMessages,
+    voiceNotes,
     activitySessions,
     samples,
     routePoints,
@@ -9983,7 +10518,16 @@ class $$WeeklyPlansTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$WeeklyPlansTable, WeeklyPlanRow>(table),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $WeeklyPlansTable,
+                    WeeklyPlanRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -10296,7 +10840,7 @@ class $$ChatSessionsTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$ChatSessionsTable, ChatSessionRow>(table),
                   $$ChatSessionsTableReferences(db, table, e),
                 ),
               )
@@ -10309,10 +10853,11 @@ class $$ChatSessionsTableTableManager
               getPrefetchedDataCallback: (items) async {
                 return [
                   if (chatMessagesRefs)
-                    await $_getPrefetchedData<
+                    await $_getPrefetchedDataByColumns<
                       ChatSessionRow,
                       $ChatSessionsTable,
-                      ChatMessageRow
+                      ChatMessageRow,
+                      $ChatMessagesTable
                     >(
                       currentTable: table,
                       referencedTable: $$ChatSessionsTableReferences
@@ -10323,8 +10868,8 @@ class $$ChatSessionsTableTableManager
                             table,
                             p0,
                           ).chatMessagesRefs,
-                      referencedItemsForCurrentItem: (item, referencedItems) =>
-                          referencedItems.where((e) => e.sessionId == item.id),
+                      currentColumn: 'id',
+                      referencedColumn: 'session_id',
                       typedResults: items,
                     ),
                 ];
@@ -10623,7 +11168,7 @@ class $$ChatMessagesTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$ChatMessagesTable, ChatMessageRow>(table),
                   $$ChatMessagesTableReferences(db, table, e),
                 ),
               )
@@ -10649,17 +11194,15 @@ class $$ChatMessagesTableTableManager
                     >
                   >(state) {
                     if (sessionId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.sessionId,
-                                referencedTable: $$ChatMessagesTableReferences
-                                    ._sessionIdTable(db),
-                                referencedColumn: $$ChatMessagesTableReferences
-                                    ._sessionIdTable(db)
-                                    .id,
-                              )
-                              as T;
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.sessionId,
+                        referencedTable: $$ChatMessagesTableReferences
+                            ._sessionIdTable(db),
+                        referencedColumn: $$ChatMessagesTableReferences
+                            ._sessionIdTable(db)
+                            .id,
+                      ) as T;
                     }
 
                     return state;
@@ -10686,6 +11229,278 @@ typedef $$ChatMessagesTableProcessedTableManager =
       (ChatMessageRow, $$ChatMessagesTableReferences),
       ChatMessageRow,
       PrefetchHooks Function({bool sessionId})
+    >;
+typedef $$VoiceNotesTableCreateCompanionBuilder = VoiceNotesCompanion Function({
+  required String id,
+  required DateTime recordedAt,
+  required DateTime createdAt,
+  required int durationMs,
+  required String fileName,
+  required String source,
+  Value<String?> ringRecordingId,
+  Value<String?> transcript,
+  Value<int> rowid,
+});
+typedef $$VoiceNotesTableUpdateCompanionBuilder = VoiceNotesCompanion Function({
+  Value<String> id,
+  Value<DateTime> recordedAt,
+  Value<DateTime> createdAt,
+  Value<int> durationMs,
+  Value<String> fileName,
+  Value<String> source,
+  Value<String?> ringRecordingId,
+  Value<String?> transcript,
+  Value<int> rowid,
+});
+
+class $$VoiceNotesTableFilterComposer
+    extends Composer<_$VyanaDatabase, $VoiceNotesTable> {
+  $$VoiceNotesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get recordedAt => $composableBuilder(
+    column: $table.recordedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fileName => $composableBuilder(
+    column: $table.fileName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ringRecordingId => $composableBuilder(
+    column: $table.ringRecordingId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get transcript => $composableBuilder(
+    column: $table.transcript,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$VoiceNotesTableOrderingComposer
+    extends Composer<_$VyanaDatabase, $VoiceNotesTable> {
+  $$VoiceNotesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get recordedAt => $composableBuilder(
+    column: $table.recordedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fileName => $composableBuilder(
+    column: $table.fileName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ringRecordingId => $composableBuilder(
+    column: $table.ringRecordingId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get transcript => $composableBuilder(
+    column: $table.transcript,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$VoiceNotesTableAnnotationComposer
+    extends Composer<_$VyanaDatabase, $VoiceNotesTable> {
+  $$VoiceNotesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get recordedAt => $composableBuilder(
+    column: $table.recordedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get fileName =>
+      $composableBuilder(column: $table.fileName, builder: (column) => column);
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<String> get ringRecordingId => $composableBuilder(
+    column: $table.ringRecordingId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get transcript => $composableBuilder(
+    column: $table.transcript,
+    builder: (column) => column,
+  );
+}
+
+class $$VoiceNotesTableTableManager
+    extends
+        RootTableManager<
+          _$VyanaDatabase,
+          $VoiceNotesTable,
+          VoiceNoteRow,
+          $$VoiceNotesTableFilterComposer,
+          $$VoiceNotesTableOrderingComposer,
+          $$VoiceNotesTableAnnotationComposer,
+          $$VoiceNotesTableCreateCompanionBuilder,
+          $$VoiceNotesTableUpdateCompanionBuilder,
+          (
+            VoiceNoteRow,
+            BaseReferences<_$VyanaDatabase, $VoiceNotesTable, VoiceNoteRow>,
+          ),
+          VoiceNoteRow,
+          PrefetchHooks Function()
+        > {
+  $$VoiceNotesTableTableManager(_$VyanaDatabase db, $VoiceNotesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VoiceNotesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$VoiceNotesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$VoiceNotesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<DateTime> recordedAt = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> durationMs = const Value.absent(),
+                Value<String> fileName = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<String?> ringRecordingId = const Value.absent(),
+                Value<String?> transcript = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VoiceNotesCompanion(
+                id: id,
+                recordedAt: recordedAt,
+                createdAt: createdAt,
+                durationMs: durationMs,
+                fileName: fileName,
+                source: source,
+                ringRecordingId: ringRecordingId,
+                transcript: transcript,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required DateTime recordedAt,
+                required DateTime createdAt,
+                required int durationMs,
+                required String fileName,
+                required String source,
+                Value<String?> ringRecordingId = const Value.absent(),
+                Value<String?> transcript = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VoiceNotesCompanion.insert(
+                id: id,
+                recordedAt: recordedAt,
+                createdAt: createdAt,
+                durationMs: durationMs,
+                fileName: fileName,
+                source: source,
+                ringRecordingId: ringRecordingId,
+                transcript: transcript,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$VoiceNotesTable, VoiceNoteRow>(table),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $VoiceNotesTable,
+                    VoiceNoteRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$VoiceNotesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$VyanaDatabase,
+      $VoiceNotesTable,
+      VoiceNoteRow,
+      $$VoiceNotesTableFilterComposer,
+      $$VoiceNotesTableOrderingComposer,
+      $$VoiceNotesTableAnnotationComposer,
+      $$VoiceNotesTableCreateCompanionBuilder,
+      $$VoiceNotesTableUpdateCompanionBuilder,
+      (
+        VoiceNoteRow,
+        BaseReferences<_$VyanaDatabase, $VoiceNotesTable, VoiceNoteRow>,
+      ),
+      VoiceNoteRow,
+      PrefetchHooks Function()
     >;
 typedef $$ActivitySessionsTableCreateCompanionBuilder =
     ActivitySessionsCompanion Function({
@@ -11169,7 +11984,7 @@ class $$ActivitySessionsTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$ActivitySessionsTable, SessionRow>(table),
                   $$ActivitySessionsTableReferences(db, table, e),
                 ),
               )
@@ -11191,10 +12006,11 @@ class $$ActivitySessionsTableTableManager
                   getPrefetchedDataCallback: (items) async {
                     return [
                       if (samplesRefs)
-                        await $_getPrefetchedData<
+                        await $_getPrefetchedDataByColumns<
                           SessionRow,
                           $ActivitySessionsTable,
-                          SampleRow
+                          SampleRow,
+                          $SamplesTable
                         >(
                           currentTable: table,
                           referencedTable: $$ActivitySessionsTableReferences
@@ -11205,17 +12021,16 @@ class $$ActivitySessionsTableTableManager
                                 table,
                                 p0,
                               ).samplesRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.sessionId == item.id,
-                              ),
+                          currentColumn: 'id',
+                          referencedColumn: 'session_id',
                           typedResults: items,
                         ),
                       if (routePointsRefs)
-                        await $_getPrefetchedData<
+                        await $_getPrefetchedDataByColumns<
                           SessionRow,
                           $ActivitySessionsTable,
-                          RoutePointRow
+                          RoutePointRow,
+                          $RoutePointsTable
                         >(
                           currentTable: table,
                           referencedTable: $$ActivitySessionsTableReferences
@@ -11226,17 +12041,16 @@ class $$ActivitySessionsTableTableManager
                                 table,
                                 p0,
                               ).routePointsRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.sessionId == item.id,
-                              ),
+                          currentColumn: 'id',
+                          referencedColumn: 'session_id',
                           typedResults: items,
                         ),
                       if (rawSdkEventsRefs)
-                        await $_getPrefetchedData<
+                        await $_getPrefetchedDataByColumns<
                           SessionRow,
                           $ActivitySessionsTable,
-                          RawSdkEventRow
+                          RawSdkEventRow,
+                          $RawSdkEventsTable
                         >(
                           currentTable: table,
                           referencedTable: $$ActivitySessionsTableReferences
@@ -11247,10 +12061,8 @@ class $$ActivitySessionsTableTableManager
                                 table,
                                 p0,
                               ).rawSdkEventsRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.sessionId == item.id,
-                              ),
+                          currentColumn: 'id',
+                          referencedColumn: 'session_id',
                           typedResults: items,
                         ),
                     ];
@@ -11279,48 +12091,46 @@ typedef $$ActivitySessionsTableProcessedTableManager =
         bool rawSdkEventsRefs,
       })
     >;
-typedef $$SamplesTableCreateCompanionBuilder =
-    SamplesCompanion Function({
-      Value<int> id,
-      required String sessionId,
-      required DateTime timestamp,
-      Value<int?> heartRate,
-      Value<int?> spo2,
-      Value<int?> hrv,
-      Value<double?> stressPressure,
-      Value<double?> temperature,
-      Value<int?> steps,
-      Value<int?> ringDistance,
-      Value<int?> ringCalories,
-      Value<double?> gpsLat,
-      Value<double?> gpsLng,
-      Value<double?> gpsSpeed,
-      Value<double?> gpsPace,
-      Value<double?> altitude,
-      Value<double?> elevationGain,
-      Value<int?> sourceQuality,
-    });
-typedef $$SamplesTableUpdateCompanionBuilder =
-    SamplesCompanion Function({
-      Value<int> id,
-      Value<String> sessionId,
-      Value<DateTime> timestamp,
-      Value<int?> heartRate,
-      Value<int?> spo2,
-      Value<int?> hrv,
-      Value<double?> stressPressure,
-      Value<double?> temperature,
-      Value<int?> steps,
-      Value<int?> ringDistance,
-      Value<int?> ringCalories,
-      Value<double?> gpsLat,
-      Value<double?> gpsLng,
-      Value<double?> gpsSpeed,
-      Value<double?> gpsPace,
-      Value<double?> altitude,
-      Value<double?> elevationGain,
-      Value<int?> sourceQuality,
-    });
+typedef $$SamplesTableCreateCompanionBuilder = SamplesCompanion Function({
+  Value<int> id,
+  required String sessionId,
+  required DateTime timestamp,
+  Value<int?> heartRate,
+  Value<int?> spo2,
+  Value<int?> hrv,
+  Value<double?> stressPressure,
+  Value<double?> temperature,
+  Value<int?> steps,
+  Value<int?> ringDistance,
+  Value<int?> ringCalories,
+  Value<double?> gpsLat,
+  Value<double?> gpsLng,
+  Value<double?> gpsSpeed,
+  Value<double?> gpsPace,
+  Value<double?> altitude,
+  Value<double?> elevationGain,
+  Value<int?> sourceQuality,
+});
+typedef $$SamplesTableUpdateCompanionBuilder = SamplesCompanion Function({
+  Value<int> id,
+  Value<String> sessionId,
+  Value<DateTime> timestamp,
+  Value<int?> heartRate,
+  Value<int?> spo2,
+  Value<int?> hrv,
+  Value<double?> stressPressure,
+  Value<double?> temperature,
+  Value<int?> steps,
+  Value<int?> ringDistance,
+  Value<int?> ringCalories,
+  Value<double?> gpsLat,
+  Value<double?> gpsLng,
+  Value<double?> gpsSpeed,
+  Value<double?> gpsPace,
+  Value<double?> altitude,
+  Value<double?> elevationGain,
+  Value<int?> sourceQuality,
+});
 
 final class $$SamplesTableReferences
     extends BaseReferences<_$VyanaDatabase, $SamplesTable, SampleRow> {
@@ -11786,7 +12596,7 @@ class $$SamplesTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$SamplesTable, SampleRow>(table),
                   $$SamplesTableReferences(db, table, e),
                 ),
               )
@@ -11812,17 +12622,15 @@ class $$SamplesTableTableManager
                     >
                   >(state) {
                     if (sessionId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.sessionId,
-                                referencedTable: $$SamplesTableReferences
-                                    ._sessionIdTable(db),
-                                referencedColumn: $$SamplesTableReferences
-                                    ._sessionIdTable(db)
-                                    .id,
-                              )
-                              as T;
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.sessionId,
+                        referencedTable: $$SamplesTableReferences
+                            ._sessionIdTable(db),
+                        referencedColumn: $$SamplesTableReferences
+                            ._sessionIdTable(db)
+                            .id,
+                      ) as T;
                     }
 
                     return state;
@@ -12136,7 +12944,7 @@ class $$RoutePointsTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$RoutePointsTable, RoutePointRow>(table),
                   $$RoutePointsTableReferences(db, table, e),
                 ),
               )
@@ -12162,17 +12970,15 @@ class $$RoutePointsTableTableManager
                     >
                   >(state) {
                     if (sessionId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.sessionId,
-                                referencedTable: $$RoutePointsTableReferences
-                                    ._sessionIdTable(db),
-                                referencedColumn: $$RoutePointsTableReferences
-                                    ._sessionIdTable(db)
-                                    .id,
-                              )
-                              as T;
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.sessionId,
+                        referencedTable: $$RoutePointsTableReferences
+                            ._sessionIdTable(db),
+                        referencedColumn: $$RoutePointsTableReferences
+                            ._sessionIdTable(db)
+                            .id,
+                      ) as T;
                     }
 
                     return state;
@@ -12430,7 +13236,7 @@ class $$RawSdkEventsTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$RawSdkEventsTable, RawSdkEventRow>(table),
                   $$RawSdkEventsTableReferences(db, table, e),
                 ),
               )
@@ -12456,17 +13262,15 @@ class $$RawSdkEventsTableTableManager
                     >
                   >(state) {
                     if (sessionId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.sessionId,
-                                referencedTable: $$RawSdkEventsTableReferences
-                                    ._sessionIdTable(db),
-                                referencedColumn: $$RawSdkEventsTableReferences
-                                    ._sessionIdTable(db)
-                                    .id,
-                              )
-                              as T;
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.sessionId,
+                        referencedTable: $$RawSdkEventsTableReferences
+                            ._sessionIdTable(db),
+                        referencedColumn: $$RawSdkEventsTableReferences
+                            ._sessionIdTable(db)
+                            .id,
+                      ) as T;
                     }
 
                     return state;
@@ -12735,7 +13539,16 @@ class $$JournalEntriesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$JournalEntriesTable, JournalEntryRow>(table),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $JournalEntriesTable,
+                    JournalEntryRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -12759,26 +13572,24 @@ typedef $$JournalEntriesTableProcessedTableManager =
       JournalEntryRow,
       PrefetchHooks Function()
     >;
-typedef $$MealsTableCreateCompanionBuilder =
-    MealsCompanion Function({
-      required String id,
-      required String label,
-      Value<String?> note,
-      required String mealType,
-      Value<String?> photoPath,
-      required DateTime createdAt,
-      Value<int> rowid,
-    });
-typedef $$MealsTableUpdateCompanionBuilder =
-    MealsCompanion Function({
-      Value<String> id,
-      Value<String> label,
-      Value<String?> note,
-      Value<String> mealType,
-      Value<String?> photoPath,
-      Value<DateTime> createdAt,
-      Value<int> rowid,
-    });
+typedef $$MealsTableCreateCompanionBuilder = MealsCompanion Function({
+  required String id,
+  required String label,
+  Value<String?> note,
+  required String mealType,
+  Value<String?> photoPath,
+  required DateTime createdAt,
+  Value<int> rowid,
+});
+typedef $$MealsTableUpdateCompanionBuilder = MealsCompanion Function({
+  Value<String> id,
+  Value<String> label,
+  Value<String?> note,
+  Value<String> mealType,
+  Value<String?> photoPath,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
 
 class $$MealsTableFilterComposer
     extends Composer<_$VyanaDatabase, $MealsTable> {
@@ -12951,7 +13762,16 @@ class $$MealsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$MealsTable, MealRow>(table),
+                  BaseReferences<_$VyanaDatabase, $MealsTable, MealRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -13163,7 +13983,18 @@ class $$GuidePersonaPrefsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$GuidePersonaPrefsTable, GuidePersonaPrefRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $GuidePersonaPrefsTable,
+                    GuidePersonaPrefRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -13358,7 +14189,16 @@ class $$GuideVoicePrefsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$GuideVoicePrefsTable, GuideVoicePrefRow>(table),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $GuideVoicePrefsTable,
+                    GuideVoicePrefRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -13598,7 +14438,18 @@ class $$RingHistoryCachesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$RingHistoryCachesTable, RingHistoryCacheRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $RingHistoryCachesTable,
+                    RingHistoryCacheRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -13626,46 +14477,44 @@ typedef $$RingHistoryCachesTableProcessedTableManager =
       RingHistoryCacheRow,
       PrefetchHooks Function()
     >;
-typedef $$RingOrdersTableCreateCompanionBuilder =
-    RingOrdersCompanion Function({
-      required String id,
-      required String status,
-      required String productName,
-      required String color,
-      required int size,
-      required double amountUsdc,
-      Value<String?> referralCode,
-      required String treasuryAddress,
-      required String walletAddress,
-      Value<String?> txSignature,
-      Value<int> shippingEtaDays,
-      Value<String?> errorMessage,
-      Value<String> orderType,
-      Value<String?> shippingCountry,
-      Value<String?> orderMessage,
-      required DateTime createdAt,
-      Value<int> rowid,
-    });
-typedef $$RingOrdersTableUpdateCompanionBuilder =
-    RingOrdersCompanion Function({
-      Value<String> id,
-      Value<String> status,
-      Value<String> productName,
-      Value<String> color,
-      Value<int> size,
-      Value<double> amountUsdc,
-      Value<String?> referralCode,
-      Value<String> treasuryAddress,
-      Value<String> walletAddress,
-      Value<String?> txSignature,
-      Value<int> shippingEtaDays,
-      Value<String?> errorMessage,
-      Value<String> orderType,
-      Value<String?> shippingCountry,
-      Value<String?> orderMessage,
-      Value<DateTime> createdAt,
-      Value<int> rowid,
-    });
+typedef $$RingOrdersTableCreateCompanionBuilder = RingOrdersCompanion Function({
+  required String id,
+  required String status,
+  required String productName,
+  required String color,
+  required int size,
+  required double amountUsdc,
+  Value<String?> referralCode,
+  required String treasuryAddress,
+  required String walletAddress,
+  Value<String?> txSignature,
+  Value<int> shippingEtaDays,
+  Value<String?> errorMessage,
+  Value<String> orderType,
+  Value<String?> shippingCountry,
+  Value<String?> orderMessage,
+  required DateTime createdAt,
+  Value<int> rowid,
+});
+typedef $$RingOrdersTableUpdateCompanionBuilder = RingOrdersCompanion Function({
+  Value<String> id,
+  Value<String> status,
+  Value<String> productName,
+  Value<String> color,
+  Value<int> size,
+  Value<double> amountUsdc,
+  Value<String?> referralCode,
+  Value<String> treasuryAddress,
+  Value<String> walletAddress,
+  Value<String?> txSignature,
+  Value<int> shippingEtaDays,
+  Value<String?> errorMessage,
+  Value<String> orderType,
+  Value<String?> shippingCountry,
+  Value<String?> orderMessage,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
 
 class $$RingOrdersTableFilterComposer
     extends Composer<_$VyanaDatabase, $RingOrdersTable> {
@@ -14031,7 +14880,16 @@ class $$RingOrdersTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$RingOrdersTable, RingOrderRow>(table),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $RingOrdersTable,
+                    RingOrderRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -14622,7 +15480,16 @@ class $$EcgRecordingsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$EcgRecordingsTable, EcgRecordingRow>(table),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $EcgRecordingsTable,
+                    EcgRecordingRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -14646,40 +15513,38 @@ typedef $$EcgRecordingsTableProcessedTableManager =
       EcgRecordingRow,
       PrefetchHooks Function()
     >;
-typedef $$PatternsTableCreateCompanionBuilder =
-    PatternsCompanion Function({
-      required String id,
-      required String source,
-      required String subject,
-      required String claim,
-      required String status,
-      Value<String> evidenceIdsJson,
-      Value<String> counterIdsJson,
-      Value<double?> baseline,
-      Value<int> evidenceCount,
-      Value<int> matchCount,
-      required DateTime firstSeen,
-      required DateTime lastConfirmed,
-      Value<DateTime?> endedAt,
-      Value<int> rowid,
-    });
-typedef $$PatternsTableUpdateCompanionBuilder =
-    PatternsCompanion Function({
-      Value<String> id,
-      Value<String> source,
-      Value<String> subject,
-      Value<String> claim,
-      Value<String> status,
-      Value<String> evidenceIdsJson,
-      Value<String> counterIdsJson,
-      Value<double?> baseline,
-      Value<int> evidenceCount,
-      Value<int> matchCount,
-      Value<DateTime> firstSeen,
-      Value<DateTime> lastConfirmed,
-      Value<DateTime?> endedAt,
-      Value<int> rowid,
-    });
+typedef $$PatternsTableCreateCompanionBuilder = PatternsCompanion Function({
+  required String id,
+  required String source,
+  required String subject,
+  required String claim,
+  required String status,
+  Value<String> evidenceIdsJson,
+  Value<String> counterIdsJson,
+  Value<double?> baseline,
+  Value<int> evidenceCount,
+  Value<int> matchCount,
+  required DateTime firstSeen,
+  required DateTime lastConfirmed,
+  Value<DateTime?> endedAt,
+  Value<int> rowid,
+});
+typedef $$PatternsTableUpdateCompanionBuilder = PatternsCompanion Function({
+  Value<String> id,
+  Value<String> source,
+  Value<String> subject,
+  Value<String> claim,
+  Value<String> status,
+  Value<String> evidenceIdsJson,
+  Value<String> counterIdsJson,
+  Value<double?> baseline,
+  Value<int> evidenceCount,
+  Value<int> matchCount,
+  Value<DateTime> firstSeen,
+  Value<DateTime> lastConfirmed,
+  Value<DateTime?> endedAt,
+  Value<int> rowid,
+});
 
 class $$PatternsTableFilterComposer
     extends Composer<_$VyanaDatabase, $PatternsTable> {
@@ -14984,7 +15849,16 @@ class $$PatternsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$PatternsTable, PatternRow>(table),
+                  BaseReferences<_$VyanaDatabase, $PatternsTable, PatternRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -15005,20 +15879,18 @@ typedef $$PatternsTableProcessedTableManager =
       PatternRow,
       PrefetchHooks Function()
     >;
-typedef $$CycleDaysTableCreateCompanionBuilder =
-    CycleDaysCompanion Function({
-      required DateTime day,
-      Value<bool> endConfirmed,
-      Value<DateTime> createdAt,
-      Value<int> rowid,
-    });
-typedef $$CycleDaysTableUpdateCompanionBuilder =
-    CycleDaysCompanion Function({
-      Value<DateTime> day,
-      Value<bool> endConfirmed,
-      Value<DateTime> createdAt,
-      Value<int> rowid,
-    });
+typedef $$CycleDaysTableCreateCompanionBuilder = CycleDaysCompanion Function({
+  required DateTime day,
+  Value<bool> endConfirmed,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
+typedef $$CycleDaysTableUpdateCompanionBuilder = CycleDaysCompanion Function({
+  Value<DateTime> day,
+  Value<bool> endConfirmed,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
 
 class $$CycleDaysTableFilterComposer
     extends Composer<_$VyanaDatabase, $CycleDaysTable> {
@@ -15145,7 +16017,16 @@ class $$CycleDaysTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$CycleDaysTable, CycleDayRow>(table),
+                  BaseReferences<_$VyanaDatabase, $CycleDaysTable, CycleDayRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -15351,7 +16232,16 @@ class $$UserActivitiesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$UserActivitiesTable, UserActivityRow>(table),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $UserActivitiesTable,
+                    UserActivityRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -15540,7 +16430,16 @@ class $$PracticeTargetsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$PracticeTargetsTable, PracticeTargetRow>(table),
+                  BaseReferences<
+                    _$VyanaDatabase,
+                    $PracticeTargetsTable,
+                    PracticeTargetRow
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -15578,6 +16477,8 @@ class $VyanaDatabaseManager {
       $$ChatSessionsTableTableManager(_db, _db.chatSessions);
   $$ChatMessagesTableTableManager get chatMessages =>
       $$ChatMessagesTableTableManager(_db, _db.chatMessages);
+  $$VoiceNotesTableTableManager get voiceNotes =>
+      $$VoiceNotesTableTableManager(_db, _db.voiceNotes);
   $$ActivitySessionsTableTableManager get activitySessions =>
       $$ActivitySessionsTableTableManager(_db, _db.activitySessions);
   $$SamplesTableTableManager get samples =>
