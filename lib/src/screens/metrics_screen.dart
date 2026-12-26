@@ -84,12 +84,14 @@ class _MetricsScreenState extends ConsumerState<MetricsScreen> {
         if (c.hasRingContext && stale)
           RingStaleBanner(
             controller: c,
-            body: 'Every figure below is from your last sync.',
+            body: c.takesReadings
+                ? 'Every figure below is from your last sync.'
+                : null,
             margin: const EdgeInsets.only(bottom: 16),
           ),
         if (!c.hasRingContext)
           AccessDeniedPanel(
-            title: 'Numbers arrive with PRANA',
+            title: 'Numbers arrive with your ring',
             message:
                 'Pair your ring and every score, trend, and chart fills in here.',
             icon: 'ring',
@@ -99,7 +101,20 @@ class _MetricsScreenState extends ConsumerState<MetricsScreen> {
             onSecondary: () => openScanner(context, c),
           )
         else ...[
-          _ReadinessBlock(controller: c, dashboard: dashboard, range: range),
+          if (c.tracksBody)
+            _ReadinessBlock(controller: c, dashboard: dashboard, range: range)
+          else if (!c.takesReadings)
+            Text(
+              c.awaitsFeatures
+                  ? 'Connect your ring, and Vyana sees what it can measure.'
+                  : 'Your ring says it takes no health readings, so there is '
+                      'nothing to chart here.',
+              style: VyanaType.caption.copyWith(
+                color: t.textSec,
+                fontSize: 15,
+                height: 1.45,
+              ),
+            ),
           if (pattern != null)
             PatternCard(
               pattern: pattern,
@@ -107,32 +122,40 @@ class _MetricsScreenState extends ConsumerState<MetricsScreen> {
               glyph: patternLook(pattern, t).glyph,
               margin: const EdgeInsets.only(top: 22),
             ),
-          const SizedBox(height: 24),
-          _MovementBlock(controller: c, dashboard: dashboard, range: range),
+          if (c.countsSteps) ...[
+            SizedBox(height: c.tracksBody ? 24 : 4),
+            _MovementBlock(controller: c, dashboard: dashboard, range: range),
+          ],
           // Bug 41: Cycle used to sit after All vitals and ECG, so logging a
           // period meant scrolling past everything else on the screen. It
           // still renders only for female + opted in, and carries its own
           // 24 px gap so that for everyone else nothing changes at all
           // (mock 7a and 13b).
           const CycleBlock(topGap: 24),
-          const SizedBox(height: 26),
-          _AllVitalsBlock(
-            controller: c,
-            range: range,
-            trainingFrequency: band,
-            stale: stale,
-            question: dueBaselineQuestion(
+          if (c.takesReadings) ...[
+            const SizedBox(height: 26),
+            _AllVitalsBlock(
               controller: c,
-              baselines: ref.watch(personalBaselinesProvider),
+              range: range,
               trainingFrequency: band,
+              stale: stale,
+              question: !c.tracksBody
+                  ? null
+                  : dueBaselineQuestion(
+                      controller: c,
+                      baselines: ref.watch(personalBaselinesProvider),
+                      trainingFrequency: band,
+                    ),
             ),
-          ),
-          const SizedBox(height: 26),
+          ],
           _EcgBlock(controller: c),
-          const SizedBox(height: 22),
-          _ExportLine(
-            onTap: () => openExports(context, ref, section: ExportSection.health),
-          ),
+          if (c.takesReadings) ...[
+            const SizedBox(height: 22),
+            _ExportLine(
+              onTap: () =>
+                  openExports(context, ref, section: ExportSection.health),
+            ),
+          ],
         ],
       ],
     );
@@ -161,7 +184,8 @@ class _MetricsHeader extends StatelessWidget {
             'Metrics',
             style: VyanaType.appBarSerif.copyWith(color: t.text),
           ),
-          if (controller.hasRingContext) _RangeControl(range: range),
+          if (controller.hasRingContext && controller.takesReadings)
+            _RangeControl(range: range),
         ],
       ),
     );
@@ -202,6 +226,19 @@ List<({DateTime day, int score})> readinessSeries(
   return out;
 }
 
+/// The line under today's readiness: how it compares with the average over
+/// [range], or that average alone while today has no score.
+String readinessAverageLine(MetricsRange range, {int? score, int? average}) {
+  final word = range.word;
+  if (average == null) return 'No $word average yet';
+  if (score == null) {
+    return '${word[0].toUpperCase()}${word.substring(1)} average $average · '
+        'no read for today';
+  }
+  final d = score - average;
+  return '${d >= 0 ? '+' : '−'}${d.abs()} vs your $word average';
+}
+
 class _ReadinessBlock extends StatelessWidget {
   const _ReadinessBlock({
     required this.controller,
@@ -225,12 +262,6 @@ class _ReadinessBlock extends StatelessWidget {
         : (values.reduce((a, b) => a + b) / values.length).round();
     final last7 = values.length > 7 ? values.sublist(values.length - 7) : values;
     final above = avg == null ? 0 : last7.where((v) => v > avg).length;
-
-    String vsAvg() {
-      if (score == null || avg == null) return 'No ${range.word} average yet';
-      final d = score - avg;
-      return '${d >= 0 ? '+' : '−'}${d.abs()} vs your ${range.word} average';
-    }
 
     String trendLine() {
       if (avg == null || values.length < 3) {
@@ -288,7 +319,7 @@ class _ReadinessBlock extends StatelessWidget {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    vsAvg(),
+                    readinessAverageLine(range, score: score, average: avg),
                     style: VyanaType.caption.copyWith(
                       color: t.textSec,
                       fontSize: 13,
@@ -615,13 +646,15 @@ class _MovementBlock extends StatelessWidget {
         avg: avgOf((d) => d.distanceMeters, _km),
         kind: VitalsMetricKind.distance,
       ),
-      (
-        label: 'CALORIES',
-        value: '$calories',
-        unit: 'cal',
-        avg: avgOf((d) => d.calories, (v) => '$v'),
-        kind: VitalsMetricKind.calories,
-      ),
+      // Some rings count steps and leave this at zero.
+      if (controller.tracksBody || days.any((d) => d.calories > 0))
+        (
+          label: 'CALORIES',
+          value: '$calories',
+          unit: 'cal',
+          avg: avgOf((d) => d.calories, (v) => '$v'),
+          kind: VitalsMetricKind.calories,
+        ),
     ];
 
     return Column(
@@ -843,8 +876,12 @@ List<_VitalRowData> _buildVitalRows(
   final features = c.features;
   final today_ = DateTime.now();
   final todayDay_ = DateTime(today_.year, today_.month, today_.day);
+  // Out of reach the ring has not said what it can do. One that measures only
+  // when asked then gets those two rows, and any it has readings for.
   bool supported(List<String> keys) =>
-      features == null ? true : features.supportsAny(keys);
+      features?.supportsAny(keys) ??
+      (c.tracksBody ||
+          keys.any(const {'isSupportHeartRate', 'isSupportBloodOxygen'}.contains));
 
   _VitalRowData numeric({
     required VitalsMetricKind kind,
@@ -859,8 +896,11 @@ List<_VitalRowData> _buildVitalRows(
     int digits = 0,
     String Function(double)? format,
     String? deltaOverride,
+    bool isResting = true,
   }) {
-    final range_ = referenceRangeFor(kind, trainingFrequency: band);
+    // The band is for a heart at rest, which a reading at any moment is not.
+    final range_ =
+        isResting ? referenceRangeFor(kind, trainingFrequency: band) : null;
     // Readings the ring recorded outrank a feature list that says no:
     // if the ring recorded it, it measures it.
     final ok = supported(keys) || points.isNotEmpty;
@@ -907,7 +947,10 @@ List<_VitalRowData> _buildVitalRows(
             ? range_.caption
             : '${range_.caption} · ${verdict!.captionSuffix}');
     final delta = deltaOverride ??
-        (base == null
+        // Without overnight readings there is no base to compare with.
+        (!c.tracksBody && points.isNotEmpty
+            ? 'Taken at ${_clockOrDate(points.last.time)}'
+            : base == null
             ? 'First readings — no base yet'
             : '${_fmtDelta(today - base, digits: digits)} vs base ${fmt(base)}$baseUnit');
     final badge = peakBadgeFor(
@@ -956,12 +999,17 @@ List<_VitalRowData> _buildVitalRows(
       tonightUsable ? tonight.breakdown.asleepSeconds / 3600 : null;
 
   final hrPoints = vitalHistoryPoints(history, VitalsMetricKind.heartRate);
-  final hrToday = restingHrForDay(
-    hrPoints: hrPoints,
-    day: todayDay_,
-    night: tonight,
-    sessions: sportWindows(history.sport, todayDay_),
-  )?.toDouble();
+  // A ring that measures only when asked has no resting value, so its row is
+  // the newest reading and says when it was taken.
+  final hrAsked = c.tracksBody ? null : _readingToday(hrPoints, todayDay_);
+  final hrToday = !c.tracksBody
+      ? hrAsked?.value
+      : restingHrForDay(
+          hrPoints: hrPoints,
+          day: todayDay_,
+          night: tonight,
+          sessions: sportWindows(history.sport, todayDay_),
+        )?.toDouble();
 
   final stressPoints = vitalHistoryPoints(history, VitalsMetricKind.stress);
   final stressToday =
@@ -994,14 +1042,15 @@ List<_VitalRowData> _buildVitalRows(
     name: 'Stress',
     icon: 'brain',
     ink: t.idStress,
-    keys: const ['isSupportHRV', 'isSupportPressure', 'isSupportStartPressureMeasurement'],
+    keys: const ['isSupportHRV'],
     today: stressToday,
     points: stressPoints,
     unit: 'idx',
     baseUnit: '',
     deltaOverride: stressToday == null
         ? null
-        : '${stressZoneLabel(stressZoneForLevel((stressToday / 100).clamp(0.0, 1.0)))} · derived from HRV',
+        : '${stressZoneLabel(stressZoneForLevel((stressToday / 100).clamp(0.0, 1.0)))}'
+            ' · ${c.ringKind == RingKind.svara ? 'from your ring' : 'derived from HRV'}',
   );
 
   return [
@@ -1045,7 +1094,7 @@ List<_VitalRowData> _buildVitalRows(
     ),
     numeric(
       kind: VitalsMetricKind.heartRate,
-      name: 'Resting HR',
+      name: c.tracksBody ? 'Resting HR' : 'Heart rate',
       icon: 'heart',
       ink: t.idRestHr,
       keys: const ['isSupportHeartRate', 'isSupportStartHeartRateMeasurement'],
@@ -1053,6 +1102,9 @@ List<_VitalRowData> _buildVitalRows(
       points: hrPoints,
       unit: 'bpm',
       baseUnit: '',
+      isResting: c.tracksBody,
+      deltaOverride:
+          hrAsked == null ? null : 'Taken at ${_clockOrDate(hrAsked.time)}',
     ),
     stressRow,
     numeric(
@@ -1133,10 +1185,15 @@ class _AllVitalsBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.vyana;
     final rows = _buildVitalRows(controller, range, trainingFrequency, t);
-    final key = rows.take(4).toList();
+    final tracksBody = controller.tracksBody;
+    final key = tracksBody
+        ? rows.take(4).toList()
+        : [for (final r in rows) if (r.supported) r];
     // A vital this ring neither offers nor has ever recorded is left out,
     // rather than shown greyed out as "not on this ring".
-    final other = rows.skip(4).where((r) => r.supported).toList();
+    final other = tracksBody
+        ? rows.skip(4).where((r) => r.supported).toList()
+        : const <_VitalRowData>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1155,9 +1212,20 @@ class _AllVitalsBlock extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        const BaselineLearningStrip(),
-        MonoEyebrow('KEY METRICS', size: 10.5, spacing: 0.9),
-        const SizedBox(height: 6),
+        if (tracksBody) ...[
+          const BaselineLearningStrip(),
+          MonoEyebrow('KEY METRICS', size: 10.5, spacing: 0.9),
+          const SizedBox(height: 6),
+        ] else
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              'Your ring measures when you ask it to. What it takes by itself '
+              'arrives while it is near your phone. Sleep and HRV are not '
+              'available from it yet.',
+              style: VyanaType.caption.copyWith(color: t.textSec, height: 1.45),
+            ),
+          ),
         for (final r in key) ...[
           _VitalRow(data: r, controller: controller, stale: stale),
           // The question sits under the row it is about, so the number and
@@ -1165,9 +1233,11 @@ class _AllVitalsBlock extends StatelessWidget {
           if (question != null && _questionBelongsTo(question!, r.kind))
             BaselineQuestionCard(question: question!),
         ],
-        const SizedBox(height: 14),
-        MonoEyebrow('OTHER VITALS', size: 10.5, spacing: 0.9),
-        const SizedBox(height: 6),
+        if (other.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          MonoEyebrow('OTHER VITALS', size: 10.5, spacing: 0.9),
+          const SizedBox(height: 6),
+        ],
         for (final r in other) _VitalRow(data: r, controller: controller, stale: stale),
       ],
     );
@@ -1340,6 +1410,10 @@ class _EcgBlock extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.vyana;
     final recordings = ref.watch(_ecgRecordingsProvider).valueOrNull ?? const [];
+    // Recordings outlive the ring that took them, so they still open.
+    if (!controller.ringKind.hasEcg && recordings.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final latest = recordings.isEmpty ? null : recordings.first;
     final canRecord = controller.supportsEcg && controller.isConnected;
 
@@ -1350,6 +1424,7 @@ class _EcgBlock extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const SizedBox(height: 26),
         Row(
           children: [
             Expanded(

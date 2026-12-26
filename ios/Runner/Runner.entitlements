@@ -9,5 +9,9 @@
 		     widget's data sits in a container Vyana does not own. -->
 		<string>group.com.seeknirvana.vyana</string>
 	</array>
+	<!-- The on-device guides load a multi-gigabyte Gemma model; without this
+	     iOS can end the app while it loads. -->
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
 </dict>
 </plist>

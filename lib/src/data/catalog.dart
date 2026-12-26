@@ -421,7 +421,7 @@ const kActivities = <Activity>[
     track: ['Pace & distance', 'HR zones', 'Elevation gain', 'Recovery HR'],
     coaching: 'Spoken split every 10 min — time, pace, heart rate, elevation gain.',
     how: [
-      'Wear the PRANA ring snug on your index finger.',
+      'Wear your ring snug on your index finger.',
       'Step outside and let GPS lock — Vyana confirms with a soft chime.',
       'Tap Start and ease into a conversational effort.',
       'Vyana speaks your splits every 10 minutes; keep your eyes up.',

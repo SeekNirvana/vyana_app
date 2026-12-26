@@ -157,6 +157,7 @@ class RingHistoryCacheService {
         'bloodGlucose': record.bloodGlucose,
         'fat': record.fat,
         'temperature': record.temperature,
+        if (record.stress != null) 'stress': record.stress,
       };
     }
     if (record is InvasiveComprehensiveDataInfo) {

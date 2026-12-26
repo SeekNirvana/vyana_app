@@ -114,6 +114,7 @@
    </AnalyzeAction>
    <ArchiveAction
       buildConfiguration = "Release-googlePlay"
+      customArchiveName = "Vyana"
       revealArchiveInOrganizer = "YES">
    </ArchiveAction>
 </Scheme>

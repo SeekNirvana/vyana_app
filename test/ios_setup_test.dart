@@ -85,27 +85,31 @@ void main() {
     test('the step is behind a platform check', () {
       expect(onboarding, contains('_hasForegroundStep'));
       expect(onboarding, contains('Platform.isAndroid'));
-      expect(onboarding, contains('if (_hasForegroundStep) _buildForegroundStep'));
+      expect(
+        onboarding,
+        contains('if (_hasForegroundStep) _SetupStep.background'),
+      );
     });
 
     test('the dots count the steps rather than assuming four', () {
       // A hard-coded 4 would show an unreachable dot on iPhone.
-      expect(onboarding, contains('_dots(_pageCount'));
+      expect(onboarding, contains('_dots(_steps.length'));
       expect(onboarding, isNot(contains('_dots(4,')));
     });
 
     test('nothing still jumps to a page that may not exist', () {
-      // Four separate calls used to mean "past the wipe step" by number.
+      // Four separate calls used to mean "past the wipe step" by number, and
+      // which steps there are now depends on the ring too.
       final body = onboarding.replaceAll(
         RegExp(r'//.*'),
         '',
       );
       expect(
         body,
-        isNot(contains('_goTo(3)\n')),
-        reason: 'a bare jump to page 3 is out of range without the step',
+        isNot(matches(RegExp(r'_goTo\(\d'))),
+        reason: 'a bare jump by number is out of range without the step',
       );
-      expect(body, contains('_afterWipe'));
+      expect(body, contains('if (_isLastStep)'));
     });
   });
 }

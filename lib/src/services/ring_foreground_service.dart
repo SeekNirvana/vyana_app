@@ -306,8 +306,21 @@ class RingForegroundService {
     }
   }
 
+  /// The start or stop under way. They run one after the other: a start that
+  /// finds the service still stopping would take it for a running one.
+  static Future<void> _turn = Future<void>.value();
+
+  static Future<void> _inTurn(Future<void> Function() action) =>
+      _turn = _turn.then((_) => action()).catchError((Object error) {
+        debugPrint('RING_FOREGROUND_SERVICE_FAILED: $error');
+      });
+
   static Future<void> start({int? intervalMinutes}) async {
     if (!Platform.isAndroid) return;
+    return _inTurn(() => _start(intervalMinutes));
+  }
+
+  static Future<void> _start(int? intervalMinutes) async {
     if (intervalMinutes != null) _repeatMinutes = intervalMinutes;
     _ensureInitialized();
 
@@ -363,19 +376,53 @@ class RingForegroundService {
     }
   }
 
+  static bool _stopping = false;
+
   static Future<void> stop() async {
     if (!Platform.isAndroid) return;
-    if (!(await FlutterForegroundTask.isRunningService)) return;
+    return _inTurn(() async {
+      _stopping = true;
+      try {
+        await stopUntilStopped(
+          isRunning: () => FlutterForegroundTask.isRunningService,
+          askToStop: () async {
+            final result = await FlutterForegroundTask.stopService();
+            if (result is ServiceRequestFailure) {
+              debugPrint(
+                'RING_FOREGROUND_SERVICE_STOP_FAILED: ${result.error}',
+              );
+            }
+          },
+        );
+      } finally {
+        _stopping = false;
+      }
+    });
+  }
 
-    final result = await FlutterForegroundTask.stopService();
-    if (result is ServiceRequestFailure) {
-      debugPrint('RING_FOREGROUND_SERVICE_STOP_FAILED: ${result.error}');
+  /// Stops the service, and makes sure of it.
+  ///
+  /// Android reads the newest order only. A notification update still on its
+  /// way when a ring is unpaired replaces the order to stop, and leaves a
+  /// service that sends no heartbeats or alerts and keeps showing the last
+  /// ring's readings. So the last update gets time to land first, and a
+  /// service that is still there is told again.
+  @visibleForTesting
+  static Future<void> stopUntilStopped({
+    required Future<bool> Function() isRunning,
+    required Future<void> Function() askToStop,
+    Duration settle = const Duration(seconds: 1),
+  }) async {
+    if (!await isRunning()) return;
+    await Future<void>.delayed(settle);
+    for (var tries = 0; tries < 3 && await isRunning(); tries++) {
+      await askToStop();
     }
   }
 
   static Future<void> update({String? title, String? body}) async {
     if (!Platform.isAndroid) return;
-    if (!(await FlutterForegroundTask.isRunningService)) return;
+    if (!(await FlutterForegroundTask.isRunningService) || _stopping) return;
 
     FlutterForegroundTask.sendDataToTask(<String, String?>{
       'title': title,

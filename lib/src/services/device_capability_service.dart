@@ -33,6 +33,29 @@ class DeviceCapabilityService {
     return mb < lowRamThresholdMb;
   }
 
+  /// The oldest Android the on-device model runs on: 11 (API 30), which is
+  /// what LiteRT-LM is built for. It comes as a 64-bit ARM library only.
+  /// Vyana itself runs on Android 8 and later.
+  static const int minModelSdk = 30;
+
+  static bool runsModel({required int sdk, required List<String> abis}) =>
+      sdk >= minModelSdk && abis.contains('arm64-v8a');
+
+  /// Whether Nova can think on this phone, rather than on the user's own
+  /// server. A phone that cannot be read is given the benefit of the doubt.
+  Future<bool> runsOnDeviceModel() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final info = await DeviceInfoPlugin().androidInfo;
+      return runsModel(
+        sdk: info.version.sdkInt,
+        abis: info.supported64BitAbis,
+      );
+    } on Object {
+      return true;
+    }
+  }
+
   String? _manufacturer;
 
   /// Lower-case manufacturer, for the OEM-specific background-app steps

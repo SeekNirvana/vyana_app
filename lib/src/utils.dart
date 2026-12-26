@@ -15,15 +15,34 @@ int? timestampOf(dynamic source) {
   return readInt(source, const ['startTimeStamp', 'timestamp', 'time']);
 }
 
-String deviceLabel(dynamic device) {
-  return readAny(device, const [
-            'name',
-            'deviceName',
-            'localName',
-          ])?.toString().trim().isNotEmpty ==
-          true
-      ? readAny(device, const ['name', 'deviceName', 'localName']).toString()
-      : 'PRANA ring';
+/// Which ring [device] is, or null when it does not say. A scan result, a
+/// connected ring and a saved one all do.
+RingKind? ringKindOf(dynamic device) {
+  if (device is DiscoveredRing) return RingKind.fromId(device.kind.name);
+  if (device is Map && device['kind'] is String) {
+    return RingKind.fromId(device['kind']);
+  }
+  return null;
+}
+
+/// The name [device] goes by, or null when it has none of its own.
+///
+/// A SVARA found by a scan broadcasts its maker's product name, which is not
+/// what is printed on anything the person has.
+String? deviceName(dynamic device) {
+  if (device is DiscoveredRing && !ringKindOf(device)!.storesName) return null;
+  final name = readAny(device, const ['name', 'deviceName', 'localName'])
+      ?.toString();
+  return name == null || name.trim().isEmpty ? null : name;
+}
+
+String deviceLabel(dynamic device) =>
+    deviceName(device) ?? (ringKindOf(device) ?? RingKind.prana).ringName;
+
+/// When the ring took the reading in [event], if it says.
+DateTime? readingTakenAt(Map<dynamic, dynamic> event) {
+  final at = event[kReadingTakenAtKey];
+  return at is int ? DateTime.fromMillisecondsSinceEpoch(at) : null;
 }
 
 String deviceAddress(dynamic device) {
@@ -37,6 +56,24 @@ String? normalizeRingName(String value) {
     cleanName = cleanName.substring(0, kRingNameMaxLength);
   }
   return cleanName.isEmpty ? null : cleanName;
+}
+
+/// The four characters a ring's address ends in, as a PRANA adds them to its
+/// name: `0C4A` for `08:00:00:00:0C:4A`.
+String? ringAddressEnding(String? address) {
+  final clean = address?.replaceAll(RegExp('[^0-9A-Za-z]'), '').toUpperCase();
+  if (clean == null || clean.length < 4) return null;
+  return clean.substring(clean.length - 4);
+}
+
+/// [name] without the address ending. The ring adds it to whatever name it is
+/// given, so a name sent with it came back with it twice.
+String ringNameWithoutEnding(String name, String? address) {
+  final ending = ringAddressEnding(address);
+  if (ending == null) return name;
+  final bare =
+      name.replaceFirst(RegExp('(\\s+$ending)+\\s*\$', caseSensitive: false), '');
+  return bare.trim().isEmpty ? name : bare;
 }
 
 String? validateRingName(String value) {
@@ -81,13 +118,14 @@ String rssiDisplayText(int? rssi) {
 
 /// The reading if it is one, else null.
 ///
-/// Two different values both mean "no reading": -999 is [deviceRssi]'s own
-/// "the SDK gave us nothing", and 0 is the SDK's, written deliberately for a
-/// device that is already connected (YcProductPluginDevice sets
-/// `rssiValue: 0` on the connected-device event). A real reading is
-/// negative, so anything else is absence wearing a number.
+/// Three different values mean "no reading": -999 is [deviceRssi]'s own "the
+/// SDK gave us nothing", 0 is the SDK's, written deliberately for a device
+/// that is already connected (YcProductPluginDevice sets `rssiValue: 0` on the
+/// connected-device event), and on iPhone the lowest possible number comes
+/// with a SVARA that iOS itself is still connected to. Bluetooth measures from
+/// -127 up, so anything else is absence wearing a number.
 int? usableRssi(int? rssi) {
-  if (rssi == null || rssi >= 0 || rssi == -999) return null;
+  if (rssi == null || rssi >= 0 || rssi < -127) return null;
   return rssi;
 }
 
@@ -154,22 +192,6 @@ String _compactEvent(Map<dynamic, dynamic> event) {
       .map((entry) => '${entry.key}: ${entry.value}')
       .join(' | ')
       .replaceAll(RegExp(r'\s+'), ' ');
-}
-
-bool containsLiveMeasurementValue(Map<dynamic, dynamic> event) {
-  const keys = [
-    NativeEventType.deviceRealHeartRate,
-    NativeEventType.deviceRealBloodPressure,
-    NativeEventType.deviceRealBloodOxygen,
-    NativeEventType.deviceRealTemperature,
-    NativeEventType.deviceRealPressure,
-    NativeEventType.deviceRealBloodGlucose,
-    NativeEventType.deviceRealHRV,
-  ];
-  return keys.any((key) {
-    final value = event[key];
-    return value != null && value.toString() != '0' && value.toString() != '';
-  });
 }
 
 List<double> ecgSamplesFromPayload(dynamic payload) {

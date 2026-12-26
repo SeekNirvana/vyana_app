@@ -25,7 +25,6 @@ fun Properties.signingReady(prefix: String): Boolean {
 
 android {
     namespace = "com.seeknirvana.vyana"
-    // flutter_gemma (MediaPipe GenAI) needs compileSdk 35+ and a recent NDK.
     // Pinned to the versions the SeekNirvana app builds against.
     compileSdk = 36
     ndkVersion = "28.2.13676358"
@@ -41,11 +40,14 @@ android {
         applicationId = "com.seeknirvana.vyana"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
+        // The on-device model needs Android 11 (API 30); its library is only
+        // opened when Nova loads, and DeviceCapabilityService keeps older
+        // phones from getting that far.
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // On-device AI (flutter_gemma / whisper.cpp) is 64-bit only — multi-GB
+        // On-device AI (LiteRT-LM / whisper.cpp) is 64-bit only — multi-GB
         // models can't run on 32-bit, and whisper.cpp fails to compile for the
         // legacy x86 ABI. Ship arm64 (devices) + x86_64 (emulators) only.
         ndk {

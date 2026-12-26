@@ -1,4 +1,4 @@
-# flutter_gemma (MediaPipe GenAI), whisper_ggml_plus and record require a
+# flutter_edge_ai, whisper_ggml_plus and record require a
 # modern iOS deployment target; 16.0 matches the SeekNirvana app's setup.
 platform :ios, '16.0'
 
@@ -35,8 +35,8 @@ require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelpe
 flutter_ios_podfile_setup
 
 target 'Runner' do
-  # flutter_gemma ships static .xcframeworks (MediaPipeTasksGenAI/…C,
-  # TensorFlowLiteC). Dynamic `use_frameworks!` can't transitively link static
+  # Some plugins ship static .xcframeworks (the ring SDKs, whisper,
+  # sherpa-onnx). Dynamic `use_frameworks!` can't transitively link static
   # binaries, so link the pods statically instead.
   use_frameworks! :linkage => :static
 
@@ -58,6 +58,23 @@ post_install do |installer|
       current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
       if current.nil? || Gem::Version.new(current) < Gem::Version.new('16.0')
         config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '16.0'
+      end
+
+      # App Store Connect rejects a binary that references a privacy API with
+      # no purpose string, even if the app never calls it. Vyana only asks for
+      # when-in-use location and never saves to the photo library, so those
+      # code paths are compiled out of the plugins that carry them.
+      case target.name
+      when 'geolocator_apple'
+        defs = Array(config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] || '$(inherited)')
+        config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] =
+          defs | ['BYPASS_PERMISSION_LOCATION_ALWAYS=1']
+      when 'background_downloader'
+        flags = Array(config.build_settings['OTHER_SWIFT_FLAGS'] || '$(inherited)')
+        config.build_settings['OTHER_SWIFT_FLAGS'] = flags + [
+          '-D', 'BYPASS_PERMISSION_IOSADDTOPHOTOLIBRARY',
+          '-D', 'BYPASS_PERMISSION_IOSCHANGEPHOTOLIBRARY',
+        ]
       end
     end
   end

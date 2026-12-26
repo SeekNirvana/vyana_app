@@ -31,7 +31,9 @@ Future<void> openScanner(BuildContext context, RingController c) {
           final after = c.lastSyncedAt;
           return after != null && after != before ? after : null;
         },
-        onUnpair: c.unpairCurrentRing,
+        onUnpair: (context) => unpairWithHelp(context, c),
+        onBeforePair: (context, device) =>
+            confirmRingForThisPhone(context, c, device),
         onConnectedDeviceDetected: c.handleScannerDetectedConnection,
         // Bug 37: the app's own last sync, not this screen's.
         lastSyncedAt: c.lastSyncedAt,
@@ -61,6 +63,7 @@ Future<void> openMeasurements(BuildContext context, RingController c) {
       builder: (_) => MeasurementsScreen(
         snapshotListenable: c.measurementSnapshot,
         onMeasure: c.runMeasurement,
+        onCancel: c.cancelReading,
         onStartEcg: c.startEcg,
         onStopEcg: c.stopEcg,
         onGetEcgResult: c.getEcgResult,
@@ -71,8 +74,9 @@ Future<void> openMeasurements(BuildContext context, RingController c) {
 }
 
 /// How long a user-driven reconnect is given before it is called a failure.
-/// A direct connect, a six-second scan and a connect fit inside this.
-const Duration kReconnectTimeout = Duration(seconds: 20);
+/// Longer than an attempt takes to fail by itself: for a PRANA a direct
+/// connect, a six-second scan and a connect, for a SVARA its own search.
+const Duration kReconnectTimeout = Duration(seconds: 50);
 
 /// Bug 48: tapping CONNECT used to call `reconnectSavedRing(force: true)`
 /// with `unawaited` and nothing else — no change on the pill, no message, and
@@ -203,7 +207,10 @@ Future<void> openHistory(BuildContext context, RingController c) async {
 
 Future<void> openAbout(BuildContext context, RingController c) {
   return Navigator.of(context).push<void>(
-    MaterialPageRoute(builder: (_) => AppAboutScreen(features: c.features)),
+    MaterialPageRoute(builder: (_) => AppAboutScreen(
+            features: c.features,
+            hasMic: ProviderScope.containerOf(context).read(ringVoiceProvider).hasMic,
+          )),
   );
 }
 
@@ -256,6 +263,10 @@ class YouScreen extends ConsumerWidget {
     final band = TrainingFrequencyX.fromName(profile.trainingFrequency);
     final baselines = ref.watch(personalBaselinesProvider);
     final orders = ref.watch(ringOrdersProvider).valueOrNull ?? const [];
+    // Both read this phone only: the saved address and the phone's model.
+    // WalletConnect still starts when Wallet opens, never from here.
+    final wallet = ref.watch(walletControllerProvider);
+    final solanaPhone = ref.watch(solanaMobileDeviceProvider).valueOrNull;
     final lastSync = c.lastSyncedAt;
 
     return ListView(
@@ -316,7 +327,7 @@ class YouScreen extends ConsumerWidget {
         const SizedBox(height: 18),
         // ── Your ring · PRANA (design order: manage, monitoring, sync,
         // notifications, find) then the destructive pair on their own ──
-        const _YouHeading('Your ring', 'PRANA'),
+        _YouHeading('Your ring', c.ringKind.modelName),
         if (c.hasRingContext) ...[
           SettingsGroup(
             rows: [
@@ -382,13 +393,29 @@ class YouScreen extends ConsumerWidget {
                 ),
                 onTap: () => openRingData(context, c),
               ),
+              if (ref.watch(ringVoiceProvider.select((v) => v.canHold)))
+                SettingsRow(
+                  icon: 'mic',
+                  iconColor: t.heading,
+                  label: 'Hold to talk',
+                  subtitle: ref.watch(
+                    ringVoiceProvider.select((v) => v.usesPhoneMic),
+                  )
+                      ? 'Your phone listens while you hold the ring'
+                      : 'Voice notes, and recordings on the ring',
+                  onTap: () => openVoiceNotes(context),
+                ),
               SettingsRow(
                 icon: 'bell',
                 iconColor: t.heading,
                 label: 'Notifications',
-                subtitle: 'Ring offline, low battery, vitals alerts',
+                subtitle: c.tracksBody
+                    ? 'Ring offline, low battery, vitals alerts'
+                    : 'Ring offline, low battery',
                 trailing: Text(
-                  '${notify.onCount} OF 4 ON',
+                  c.tracksBody
+                      ? '${notify.onCount} OF 4 ON'
+                      : '${notify.onCountWithoutReadings} OF 2 ON',
                   style: VyanaType.mono10.copyWith(color: t.textMuted),
                 ),
                 onTap: () => openNotificationSettings(context),
@@ -414,7 +441,7 @@ class YouScreen extends ConsumerWidget {
               SettingsRow(
                 icon: 'alert',
                 iconColor: t.vit('hr'),
-                label: 'Reset PRANA ring',
+                label: 'Reset ${c.ringKind.ringName}',
                 subtitle: 'Erases ring data and unpairs',
                 onTap: c.isConnected
                     ? () => _confirmResetRing(context, ref, c)
@@ -455,7 +482,7 @@ class YouScreen extends ConsumerWidget {
             ],
           ),
         const SizedBox(height: 10),
-        // ── Commerce, unchanged ────────────────────────────────────────────
+        // ── Commerce and wallet ────────────────────────────────────────────
         SettingsGroup(
           rows: [
             SettingsRow(
@@ -474,6 +501,20 @@ class YouScreen extends ConsumerWidget {
                 subtitle: _ordersLine(orders),
                 onTap: () => openRingOrders(context),
               ),
+            // On every phone, and optional on every phone. Solana phones
+            // connect through their own wallet adapter; the rest through
+            // WalletConnect. WalletScreen chooses.
+            SettingsRow(
+              icon: 'wallet',
+              iconColor: t.heading,
+              label: 'Wallet',
+              subtitle: wallet.isConnected
+                  ? '${wallet.shortAddress()} · ${wallet.activeChain.currency}'
+                  : solanaPhone ?? false
+                      ? 'Optional — connect a wallet app on this phone'
+                      : 'Optional — connect a wallet app, or use email',
+              onTap: () => openWallet(context),
+            ),
           ],
         ),
         const SizedBox(height: 18),
@@ -582,51 +623,56 @@ class YouScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         // ── About you · baselines ──────────────────────────────────────────
-        const _YouHeading('About you', 'Baselines'),
-        SettingsGroup(
-          rows: [
-            SettingsRow(
-              icon: 'run',
-              iconColor: t.heading,
-              label: 'How often you train',
-              subtitle: 'Sets your resting-HR band · '
-                  '${restingHrBand(band).low.round()}–${restingHrBand(band).high.round()} bpm',
-              trailing: Text(
-                band == null ? 'NOT SET' : band.shortLabel,
-                style: VyanaType.mono10.copyWith(color: t.textMuted),
-              ),
-              onTap: () => showTrainingFrequencySheet(context, ref),
-            ),
-            // §14: the answers Nova asked for stay visible and editable here,
-            // beside the one question we ask up front.
-            SettingsRow(
-              icon: 'insights',
-              iconColor: t.heading,
-              label: 'Your normal',
-              subtitle: baselineSummaryLine(baselines),
-              trailing: Text(
-                baselines.isLearning
-                    ? 'DAY ${baselines.learningDay}/$kBaselineLearningDays'
-                    : 'EDIT',
-                style: VyanaType.mono10.copyWith(color: t.textMuted),
-              ),
-              onTap: () => showBaselineAnswersSheet(context, ref),
-            ),
-            // §14b: the Cycle row exists only while the profile says female.
-            if (profile.gender == UserGender.female)
-              SettingsRow(
-                icon: 'calendar',
-                iconColor: t.heading,
-                label: 'Cycle',
-                subtitle: cycleSubtitleFor(profile.cycleMode),
-                trailing: Text(
-                  profile.cycleMode == CycleMode.off ? 'OFF' : 'ON',
-                  style: VyanaType.mono10.copyWith(color: t.textMuted),
+        // Baselines are for readings, so a ring without them has none to set.
+        if (c.tracksBody || profile.gender == UserGender.female) ...[
+          _YouHeading('About you', c.tracksBody ? 'Baselines' : 'Cycle'),
+          SettingsGroup(
+            rows: [
+              if (c.tracksBody) ...[
+                SettingsRow(
+                  icon: 'run',
+                  iconColor: t.heading,
+                  label: 'How often you train',
+                  subtitle: 'Sets your resting-HR band · '
+                      '${restingHrBand(band).low.round()}–${restingHrBand(band).high.round()} bpm',
+                  trailing: Text(
+                    band == null ? 'NOT SET' : band.shortLabel,
+                    style: VyanaType.mono10.copyWith(color: t.textMuted),
+                  ),
+                  onTap: () => showTrainingFrequencySheet(context, ref),
                 ),
-                onTap: () => showCycleModeSheet(context, ref),
-              ),
-          ],
-        ),
+                // §14: the answers Nova asked for stay visible and editable here,
+                // beside the one question we ask up front.
+                SettingsRow(
+                  icon: 'insights',
+                  iconColor: t.heading,
+                  label: 'Your normal',
+                  subtitle: baselineSummaryLine(baselines),
+                  trailing: Text(
+                    baselines.isLearning
+                        ? 'DAY ${baselines.learningDay}/$kBaselineLearningDays'
+                        : 'EDIT',
+                    style: VyanaType.mono10.copyWith(color: t.textMuted),
+                  ),
+                  onTap: () => showBaselineAnswersSheet(context, ref),
+                ),
+              ],
+              // §14b: the Cycle row exists only while the profile says female.
+              if (profile.gender == UserGender.female)
+                SettingsRow(
+                  icon: 'calendar',
+                  iconColor: t.heading,
+                  label: 'Cycle',
+                  subtitle: cycleSubtitleFor(profile.cycleMode),
+                  trailing: Text(
+                    profile.cycleMode == CycleMode.off ? 'OFF' : 'ON',
+                    style: VyanaType.mono10.copyWith(color: t.textMuted),
+                  ),
+                  onTap: () => showCycleModeSheet(context, ref),
+                ),
+            ],
+          ),
+        ],
         // ── Appearance ─────────────────────────────────────────────────────
         const _YouHeading('Appearance', 'Theme and size'),
         SettingsGroup(
@@ -695,11 +741,12 @@ class YouScreen extends ConsumerWidget {
                 ],
               ),
             ),
+            if (c.takesReadings)
             SettingsRow(
               icon: 'download',
               iconColor: t.heading,
               label: 'Export health data',
-              subtitle: 'Summary, every reading, sleep nights, ECG',
+              subtitle: healthExportLine(c),
               trailing: Text('CSV · JSON',
                   style: VyanaType.mono10.copyWith(color: t.textMuted)),
               onTap: () => openExports(context, ref, section: ExportSection.health),
@@ -834,13 +881,14 @@ class YouScreen extends ConsumerWidget {
     final ringName = c.pairedRing?.displayName ?? 'your ring';
     final confirmed = await showVyanaConfirmDialog<bool>(
       context: context,
-      title: 'Reset PRANA ring?',
+      title: 'Reset ${c.ringKind.ringName}?',
       message:
           'Back up anything you want to keep first.\n\n'
           '${c.supportsFactoryReset ? 'This factory-resets $ringName — erasing ring settings and health records.' : 'This erases health records stored on $ringName (sleep, steps, vitals, and related history).'}\n\n'
           'Vyana will also unpair the ring and remove all cached vitals, history, '
           'health monitoring prefs, and the local sync log from this phone. '
-          'Practice sessions, journal, and wallet data stay on your phone.\n\n'
+          'Practice sessions, journal, and wallet data stay on your phone.'
+          '${c.ringKind == RingKind.svara ? ' Recordings on the ring may be erased too, so move them to your phone first.' : ''}\n\n'
           'This cannot be undone. Keep the ring nearby and connected.',
       confirmLabel: 'Reset ring',
       cancelLabel: 'Cancel',

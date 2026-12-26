@@ -174,7 +174,7 @@ class _TourRing extends StatelessWidget {
         _TourPoint('moon', [('Keep it on', true), (' in bed, the shower and the pool: sleep is half your morning read.', false)]),
         _TourPoint('batteryCharging', [
           ('To charge', true),
-          (' (about an hour, roughly once a week): metal contacts facing down, '
+          (' (about an hour, every few days): metal contacts facing down, '
               'centred on the charger, then close the lid. Check that Home says '
               '“on the charger”.', false),
         ]),
@@ -265,11 +265,11 @@ class LetsBeginScreen extends StatelessWidget {
       child: const _TourPage(
         eyebrow: 'LAST STEP',
         title: "Let's begin!",
-        body: 'Pair your PRANA ring and wear it tonight. Tomorrow morning, your '
+        body: 'Pair your ring and wear it tonight. Tomorrow morning, your '
             'first read is waiting for you.',
         points: [
           _TourPoint('bluetooth', [('Put your ring on its charger', true), (' and keep it there while you pair. Bluetooth on, ring close to your phone.', false)]),
-          _TourPoint('settings', [('Name it, and keep ', false), ('Vitals monitoring', true), (' on.', false)]),
+          _TourPoint('settings', [('Name it.', true), (' If it can check your vitals by itself, Vyana turns that on.', false)]),
           _TourPoint('repeat', [('See this tour again in ', false), ('You → Help', true), ('.', false)]),
         ],
       ),

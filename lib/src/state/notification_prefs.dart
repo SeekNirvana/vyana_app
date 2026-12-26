@@ -25,6 +25,10 @@ class NotificationPrefs {
   /// Item 141: "Nudge me after sitting still", on by default.
   final bool sitStill;
 
+  /// Of the two that apply to a ring that takes no readings.
+  int get onCountWithoutReadings =>
+      [ringAndData, nudges].where((on) => on).length;
+
   int get onCount =>
       (ringAndData ? 1 : 0) +
       (healthAlerts ? 1 : 0) +
@@ -163,6 +167,7 @@ class RingAlertSnapshot {
     required this.hrBandLow,
     required this.hrBandHigh,
     this.charging = false,
+    this.tracksBody = true,
   });
 
   factory RingAlertSnapshot.from(RingController c, {TrainingFrequency? band}) {
@@ -176,11 +181,14 @@ class RingAlertSnapshot {
       batteryReadAt: c.batteryReadAt,
       lastSyncedAt: ringLastSyncedAt(c),
       lastConnectionConfirmedAt: c.lastConnectionConfirmedAt,
-      restingHr: HomeDashboard.from(c).restingHr,
-      spo2: c.vitals.bloodOxygen,
+      // A figure someone has just asked for is on their screen already, and
+      // it is not a resting one.
+      restingHr: c.tracksBody ? HomeDashboard.from(c).restingHr : null,
+      spo2: c.tracksBody ? c.vitals.bloodOxygen : null,
       hrBandLow: hrBand.low,
       hrBandHigh: hrBand.high,
       charging: c.wasChargingWhenLastSeen,
+      tracksBody: c.tracksBody,
     );
   }
 
@@ -201,6 +209,10 @@ class RingAlertSnapshot {
   /// off the finger on purpose, so neither a battery reading mid-charge nor
   /// two hours out of reach is news.
   final bool charging;
+
+  /// See [RingController.tracksBody]. Without it there is no night to lose to
+  /// a flat battery, only recording.
+  final bool tracksBody;
 
   /// Bug 44 (3): a cached percentage from hours ago is not a reading. It can
   /// neither raise the alert nor clear one that is already standing.
@@ -234,6 +246,7 @@ class RingAlertSnapshot {
         'hrBandLow': hrBandLow,
         'hrBandHigh': hrBandHigh,
         'charging': charging,
+        'tracksBody': tracksBody,
       };
 
   static RingAlertSnapshot? fromJson(Map<String, Object?> json) {
@@ -256,6 +269,7 @@ class RingAlertSnapshot {
       hrBandLow: (json['hrBandLow'] as num?)?.toDouble() ?? 50,
       hrBandHigh: (json['hrBandHigh'] as num?)?.toDouble() ?? 80,
       charging: json['charging'] == true,
+      tracksBody: json['tracksBody'] != false,
     );
   }
 
@@ -295,6 +309,7 @@ class RingAlertSnapshot {
         hrBandLow: hrBandLow,
         hrBandHigh: hrBandHigh,
         charging: false,
+        tracksBody: tracksBody,
       );
 
   static Future<RingAlertSnapshot?> load() async {
@@ -521,7 +536,7 @@ Future<void> _evaluateBattery(
 
   final inEvening = at.hour >= kEveningBatteryCheckFromHour &&
       at.hour < kEveningBatteryCheckToHour;
-  if (inEvening) {
+  if (inEvening && s.tracksBody) {
     // Once a night: the point is to catch it while there is time to charge.
     if (battery >= kOvernightBatteryMin) return;
     if (store.getInt(_AlertKeys.overnightBatteryFiredOn) == _dayStamp(at)) {
@@ -588,8 +603,10 @@ Future<void> _evaluateStaleSync(
   await notify.showAlert(
     id: 4302,
     title: 'Your ring has not synced since ${_sinceLabel(lastSync)}',
-    body: "Today's readiness is missing. Open Vyana with the ring "
-        'nearby to catch up.',
+    body: s.tracksBody
+        ? "Today's readiness is missing. Open Vyana with the ring "
+            'nearby to catch up.'
+        : 'Open Vyana with the ring nearby to catch up.',
   );
 }
 
@@ -629,9 +646,11 @@ Future<void> _evaluateOffline(
   await store.setBool(_AlertKeys.offlineFired, true);
   await notify.showAlert(
     id: 4303,
-    title: 'Nothing is reading you right now',
-    body: 'Your ring has been out of reach for two hours — the '
-        'readings it takes now are not reaching your phone.',
+    title: s.tracksBody ? 'Nothing is reading you right now' : kRingAwayTitle,
+    body: s.tracksBody
+        ? 'Your ring has been out of reach for two hours — the '
+            'readings it takes now are not reaching your phone.'
+        : kRingAwayBody,
   );
 }
 

@@ -128,10 +128,11 @@ void main() {
       await seed();
       final payload = await buildBackupPayload(db: db, settings: const {});
       // A column from a future or former schema.
-      for (final row
-          in (payload['tables'] as Map)['journal_entries'] as List) {
-        (row as Map)['mood_ring_colour'] = 'teal';
-      }
+      final tables = payload['tables'] as Map;
+      tables['journal_entries'] = [
+        for (final row in tables['journal_entries'] as List)
+          {...row as Map<String, Object?>, 'mood_ring_colour': 'teal'},
+      ];
 
       final report = await restoreBackupPayload(db: db, payload: payload);
       expect(await count('journal_entries'), 2);

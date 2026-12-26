@@ -200,7 +200,9 @@ class _YourDataScreenState extends ConsumerState<YourDataScreen> {
       title: 'Replace everything on this phone?',
       message: 'Restoring puts a backup back as it was. Anything recorded '
           'since then — readings, entries, meals — is replaced by what the '
-          'backup holds.',
+          'backup holds.\n\n'
+          'If the backup was made with a different ring, your own entries '
+          'come back and that ring\'s readings are left out.',
       confirmLabel: 'Choose backup',
       cancelLabel: 'Cancel',
       destructive: true,
@@ -323,11 +325,13 @@ class _YourDataScreenState extends ConsumerState<YourDataScreen> {
             const SizedBox(height: 8),
             SettingsGroup(
               rows: [
+                if (ref.watch(ringControllerProvider).takesReadings)
                 SettingsRow(
                   icon: 'download',
                   iconColor: t.heading,
                   label: 'Export health data',
-                  subtitle: 'Summary, every reading, sleep nights, ECG',
+                  subtitle:
+                      healthExportLine(ref.watch(ringControllerProvider)),
                   onTap: () =>
                       openExports(context, ref, section: ExportSection.health),
                 ),
@@ -444,6 +448,42 @@ Future<void> refreshAfterRestore(WidgetRef ref) async {
   }
 }
 
+/// Asked when a backup does not say which ring made its readings. Null when
+/// the person gives up, and then nothing is restored.
+Future<bool?> _askSameRing(BuildContext context) async {
+  if (!context.mounted) return null;
+  return showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final t = dialogContext.vyana;
+      void answer(bool? same) => Navigator.of(dialogContext).pop(same);
+      return _RingDialogCard(
+        title: 'Which ring made this backup?',
+        children: [
+          Text(
+            'This backup does not say, and Vyana keeps one ring\'s readings '
+            'at a time.\n\n'
+            'If it was the ring you use now, everything comes back. If it was '
+            'another ring, your journal, meals, plans and practices come back '
+            'and that ring\'s readings are left out.',
+            style: VyanaType.bodySm.copyWith(color: t.textSec, height: 1.5),
+          ),
+          const SizedBox(height: 18),
+          Cta(label: 'The ring I use now', onTap: () => answer(true)),
+          const SizedBox(height: 10),
+          Cta(
+            label: 'Another ring, or not sure',
+            solid: false,
+            onTap: () => answer(false),
+          ),
+          const SizedBox(height: 10),
+          Cta(label: 'Cancel', solid: false, onTap: () => answer(null)),
+        ],
+      );
+    },
+  );
+}
+
 /// Chooses a backup, asks for the passphrase, and restores it.
 ///
 /// Shared by Your data and the first-launch offer so the two cannot drift
@@ -460,8 +500,12 @@ Future<bool> runRestoreFlow(BuildContext context, WidgetRef ref) async {
   }
 
   try {
-    final report =
-        await service.restoreFrom(file: file, passphrase: passphrase);
+    final report = await service.restoreFrom(
+      file: file,
+      passphrase: passphrase,
+      askSameRing: () => _askSameRing(context),
+    );
+    if (report == null) return false;
     // Item 108: what was read before the restore is reloaded now, rather
     // than on the next restart.
     await refreshAfterRestore(ref);

@@ -315,7 +315,7 @@ class _RoundControl extends StatelessWidget {
   }
 }
 
-class _SummaryBody extends StatelessWidget {
+class _SummaryBody extends ConsumerWidget {
   const _SummaryBody({this.controller, this.row, required this.accent});
 
   /// The just-finished session, when arriving from a live session.
@@ -368,11 +368,13 @@ class _SummaryBody extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = context.vyana;
     final s = _summary;
     final duration = Duration(seconds: (s['durationSec'] as int?) ?? 0);
     final a = _activity;
+    final hasHr = s['avgHr'] != null ||
+        ref.watch(ringControllerProvider.select((c) => c.takesReadings));
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
@@ -434,10 +436,16 @@ class _SummaryBody extends StatelessWidget {
         Row(
           children: [
             _SummaryStat(label: 'Duration', value: _fmtDuration(duration)),
-            _SummaryStat(label: 'Avg HR', value: _hr(s['avgHr'])),
-            _SummaryStat(label: 'Max HR', value: _hr(s['maxHr'])),
+            if (hasHr) ...[
+              _SummaryStat(label: 'Avg HR', value: _hr(s['avgHr'])),
+              _SummaryStat(label: 'Max HR', value: _hr(s['maxHr'])),
+            ] else ...[
+              const Expanded(child: SizedBox.shrink()),
+              const Expanded(child: SizedBox.shrink()),
+            ],
           ],
         ),
+        if (hasHr) ...[
         const SizedBox(height: 12),
         Row(
           children: [
@@ -448,6 +456,7 @@ class _SummaryBody extends StatelessWidget {
             _SummaryStat(label: 'Samples', value: '${s['samples'] ?? 0}'),
           ],
         ),
+        ],
         ],
         if (((s['distanceMeters'] as int?) ?? 0) > 0) ...[
           const SizedBox(height: 12),
@@ -924,6 +933,7 @@ class MorningAfterBlock extends ConsumerWidget {
             math.min(kBaselineWindowDays, priorNights.length);
     final hrvBase = _baselineOf(hrvPoints, kBaselineWindowDays);
 
+    if (night == null && !ring.tracksBody) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
