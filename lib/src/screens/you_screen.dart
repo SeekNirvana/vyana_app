@@ -256,6 +256,10 @@ class YouScreen extends ConsumerWidget {
     final band = TrainingFrequencyX.fromName(profile.trainingFrequency);
     final baselines = ref.watch(personalBaselinesProvider);
     final orders = ref.watch(ringOrdersProvider).valueOrNull ?? const [];
+    // Both read this phone only: the saved address and the phone's model.
+    // WalletConnect still starts when Wallet opens, never from here.
+    final wallet = ref.watch(walletControllerProvider);
+    final solanaPhone = ref.watch(solanaMobileDeviceProvider).valueOrNull;
     final lastSync = c.lastSyncedAt;
 
     return ListView(
@@ -455,7 +459,7 @@ class YouScreen extends ConsumerWidget {
             ],
           ),
         const SizedBox(height: 10),
-        // ── Commerce, unchanged ────────────────────────────────────────────
+        // ── Commerce and wallet ────────────────────────────────────────────
         SettingsGroup(
           rows: [
             SettingsRow(
@@ -474,6 +478,20 @@ class YouScreen extends ConsumerWidget {
                 subtitle: _ordersLine(orders),
                 onTap: () => openRingOrders(context),
               ),
+            // On every phone, and optional on every phone. Solana phones
+            // connect through their own wallet adapter; the rest through
+            // WalletConnect. WalletScreen chooses.
+            SettingsRow(
+              icon: 'wallet',
+              iconColor: t.heading,
+              label: 'Wallet',
+              subtitle: wallet.isConnected
+                  ? '${wallet.shortAddress()} · ${wallet.activeChain.currency}'
+                  : solanaPhone ?? false
+                      ? 'Optional — connect a wallet app on this phone'
+                      : 'Optional — connect a wallet app, or use email',
+              onTap: () => openWallet(context),
+            ),
           ],
         ),
         const SizedBox(height: 18),

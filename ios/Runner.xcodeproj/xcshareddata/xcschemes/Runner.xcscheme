@@ -114,6 +114,7 @@
    </AnalyzeAction>
    <ArchiveAction
       buildConfiguration = "Release"
+      customArchiveName = "Vyana"
       revealArchiveInOrganizer = "YES">
    </ArchiveAction>
 </Scheme>

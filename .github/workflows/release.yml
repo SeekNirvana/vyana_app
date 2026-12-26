@@ -76,6 +76,46 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
+      # ── Google Play signing: required ───────────────────────────────────
+      # First, because a missing or mistyped secret should cost seconds, not
+      # a whole build. There is no unsigned fallback: the APK is meant to be
+      # installed and the AAB uploaded to Play, and neither works unsigned.
+      - name: Prepare Google Play signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GOOGLEPLAY_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.GOOGLEPLAY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.GOOGLEPLAY_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.GOOGLEPLAY_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD KEY_ALIAS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::The GOOGLEPLAY_$name secret is not set."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          umask 077
+          mkdir -p android/keystores
+          store=android/keystores/vyana-googleplay.keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$store"
+
+          if ! keytool -list -keystore "$store" -storepass:env STORE_PASSWORD \
+               -alias "$KEY_ALIAS" > /dev/null; then
+            echo "::error::The Google Play keystore does not open with" \
+                 "GOOGLEPLAY_STORE_PASSWORD, or has no such alias."
+            exit 1
+          fi
+
+          cat > android/key.properties <<EOF
+          googlePlayStorePassword=${STORE_PASSWORD}
+          googlePlayKeyPassword=${KEY_PASSWORD}
+          googlePlayKeyAlias=${KEY_ALIAS}
+          googlePlayStoreFile=../keystores/vyana-googleplay.keystore
+          EOF
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -122,9 +162,9 @@ jobs:
 
       # ── dApp Store signing, when the repository has the keys ────────────
       # android/app/build.gradle.kts only creates a signing config for a
-      # flavor whose key.properties entries are filled in, so writing only
-      # the dappStore ones is what makes the generic build unsigned and this
-      # one signed. No build-file change is needed to tell them apart.
+      # flavor whose key.properties entries are filled in, so without these
+      # secrets this one build comes out unsigned. It is a separate key from
+      # the Google Play one, as the dApp Store requires.
       - name: Prepare dApp Store signing
         id: signing
         env:
@@ -138,7 +178,7 @@ jobs:
              || [ -z "${KEY_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ]; then
             echo "signed=false" >> "$GITHUB_OUTPUT"
             echo "::warning::dApp Store signing secrets are not set." \
-                 "Both APKs will be published unsigned."
+                 "The dApp Store APK will be published unsigned."
             exit 0
           fi
 
@@ -148,10 +188,9 @@ jobs:
             > android/keystores/vyana-dappstore.keystore
           chmod 600 android/keystores/vyana-dappstore.keystore
 
-          # Deliberately the only flavor given keys. googlePlay is left
-          # without, which is what makes it come out unsigned.
+          # Added to the googlePlay entries written earlier.
           umask 077
-          cat > android/key.properties <<EOF
+          cat >> android/key.properties <<EOF
           dappStoreStorePassword=${STORE_PASSWORD}
           dappStoreKeyPassword=${KEY_PASSWORD}
           dappStoreKeyAlias=${KEY_ALIAS}
@@ -159,11 +198,14 @@ jobs:
           EOF
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      # ── The two artifacts ───────────────────────────────────────────────
+      # ── The three artifacts ───────────────────────────────────────────────────────────────────────────────────────────
       # On-device AI ships arm64 + x86_64 native libraries, so a universal
       # APK is the only one that installs everywhere these models run.
-      - name: Build the generic APK (unsigned)
+      - name: Build the generic APK
         run: flutter build apk --flavor googlePlay --release
+
+      - name: Build the Google Play bundle
+        run: flutter build appbundle --flavor googlePlay --release
 
       - name: Build the Solana dApp Store APK
         run: flutter build apk --flavor dappStore --release
@@ -186,12 +228,23 @@ jobs:
             return 1
           }
 
-          generic="$(pick "$out/app-googleplay-release-unsigned.apk" \
-                          "$out/app-googleplay-release.apk")"
+          # No -unsigned candidate for these two: that would be a failure.
+          generic="$(pick "$out/app-googleplay-release.apk")"
+          bundle="$(pick build/app/outputs/bundle/googlePlayRelease/app-googlePlay-release.aab)"
           dapp="$(pick "$out/app-dappstore-release.apk" \
                        "$out/app-dappstore-release-unsigned.apk")"
 
-          cp "$generic" "dist/vyana-$v-generic-unsigned.apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$apksigner" verify "$generic"
+          # jarsigner exits 0 for an unsigned file, so read what it says.
+          jarsigner -verify "$bundle" > jarsigner.log
+          if ! grep -q '^jar verified' jarsigner.log; then
+            echo "::error::The Google Play bundle is not signed."
+            exit 1
+          fi
+
+          cp "$generic" "dist/vyana-$v-generic.apk"
+          cp "$bundle"  "dist/vyana-$v-googleplay.aab"
           cp "$dapp"    "dist/vyana-$v-solana-dappstore.apk"
 
           # R8 mapping files, so a crash trace from a published build can
@@ -201,7 +254,7 @@ jobs:
               build/app/outputs/mapping/*/mapping.txt
           fi
 
-          ( cd dist && sha256sum *.apk *.zip 2>/dev/null > SHA256SUMS.txt || true )
+          ( cd dist && sha256sum *.apk *.aab *.zip 2>/dev/null > SHA256SUMS.txt || true )
           ls -lh dist
 
       - name: Compose the release body
@@ -217,7 +270,8 @@ jobs:
             echo
             echo "| File | What it is |"
             echo "|---|---|"
-            echo "| \`vyana-$v-generic-unsigned.apk\` | Universal build, **not signed** — sign it yourself before installing. |"
+            echo "| \`vyana-$v-generic.apk\` | Universal build, signed. Install this one on any Android phone. |"
+            echo "| \`vyana-$v-googleplay.aab\` | Google Play upload bundle, signed with the upload key. Not installable directly. |"
             if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
               echo "| \`vyana-$v-solana-dappstore.apk\` | Solana dApp Store build, signed with the dApp Store key. |"
             else

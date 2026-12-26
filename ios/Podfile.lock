@@ -73,7 +73,7 @@ PODS:
   - TensorFlowLiteC/Core (0.0.1-nightly.20250619)
   - url_launcher_ios (0.0.1):
     - Flutter
-  - vyana_sdk (0.2.6):
+  - vyana_sdk (0.2.9):
     - Flutter
     - iOSDFULibrary (~> 4.13.0)
   - webview_flutter_wkwebview (0.0.1):
@@ -215,11 +215,11 @@ SPEC CHECKSUMS:
   sqflite_darwin: 5a7236e3b501866c1c9befc6771dfd73ffb8702d
   TensorFlowLiteC: 215ef57653dd0fa09a474e7d94d79ae64a870b28
   url_launcher_ios: bb13df5870e8c4234ca12609d04010a21be43dfa
-  vyana_sdk: afa8962cb18eb18b66be3553bd9df13d4cd3df95
+  vyana_sdk: c44926a73c9b8f4bdfa7c9acfca19c007d9b96a7
   webview_flutter_wkwebview: 29eb20d43355b48fe7d07113835b9128f84e3af4
   whisper_ggml_plus: bc246e13d703b406453fe5fac6ceda7ae2217092
   ZIPFoundation: b1f0de4eed33e74a676f76e12559ab6b75990197
 
-PODFILE CHECKSUM: 748182bf0502efb916e8dda6009d58b82eb2e5bc
+PODFILE CHECKSUM: 6a54fc0fc49f2ac54c4d91aa86aa5ce268444162
 
 COCOAPODS: 1.16.2

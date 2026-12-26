@@ -1,6 +1,6 @@
 # Vyana App — Agent Reference & System Architecture
 
-Vyana is a sovereign wellness companion built for the **PRANA Smart Ring** by **Seek Nirvana**. It bridges continuous biometric tracking, mindfulness and movement practices (*Sadhana*), on-device private AI companions (powered by Google Gemma), and decentralized Web3 payments on Solana.
+Vyana is a sovereign wellness companion built for the **PRANA Smart Ring** by **Seek Nirvana**. It bridges continuous biometric tracking, mindfulness and movement practices (*Sadhana*), and on-device private AI companions (powered by Google Gemma).
 
 ---
 
@@ -10,7 +10,7 @@ Vyana is a sovereign wellness companion built for the **PRANA Smart Ring** by **
 - **Biometric Intelligence**: Continuous background monitoring and on-demand spot measurements via Bluetooth Low Energy (BLE) using the PRANA Ring SDK (`vyana_sdk`).
 - **Sadhana Practice Hub**: Active session tracking for 25+ activities spanning mindfulness, movement, and wellness/recovery with live telemetry, visual breath pacers, GPS mapping, and voice coaching.
 - **Private On-Device AI Guides**: Local LLM execution using `flutter_gemma` (Gemma 2B) with specialized personas (Luna, Nova, Maya, Aran, Ravi, Tara) augmented with real-time biometric context.
-- **Web3 & Solana Hardware Store**: Native Solana Mobile Wallet Adapter (MWA) for Seeker/Saga devices, Reown AppKit for standard Android/iOS, and on-chain USDC checkout for ordering PRANA rings.
+- **Optional wallet**: Mobile Wallet Adapter (MWA) on Seeker/Saga, Reown AppKit (WalletConnect) on iPhone and other Android phones. Rings are ordered on seeknirvana.com, not in the app.
 
 ---
 
@@ -22,7 +22,7 @@ vyana_app/
 │   ├── main.dart                          # App entry point, lifecycle hooks, theme & shell binding
 │   └── src/
 │       ├── brand/                         # Brand assets, logos, and icons
-│       ├── config/                        # EnvConfig (.env loader, RPC endpoints, Reown project ID)
+│       ├── config/                        # EnvConfig (.env loader, RPC endpoint, Reown project ID)
 │       ├── data/
 │       │   ├── catalog.dart               # Static activity catalog, guide store, seed data
 │       │   ├── db.dart                    # Drift database schema (tables, DAOs, migrations)
@@ -56,8 +56,7 @@ vyana_app/
 │       │   ├── health_monitoring_screen.dart # Continuous auto-monitoring intervals on ring
 │       │   ├── sync_settings_screen.dart  # Periodic background sync settings
 │       │   ├── ring_onboarding_screen.dart# Initial ring pairing & setup wizard
-│       │   ├── ring_order_screen.dart     # In-app PRANA ring store with USDC checkout
-│       │   └── wallet_screen.dart         # Solana / Web3 wallet management & transaction history
+│       │   └── wallet_screen.dart         # Wallet connection, opened from You
 │       ├── services/                      # Background services and hardware managers
 │       │   ├── app_startup_service.dart   # App startup sequencing & initialization
 │       │   ├── app_tts_service.dart       # Native Text-To-Speech engine
@@ -66,14 +65,12 @@ vyana_app/
 │       │   ├── guide_persona_prefs_service.dart # Persona custom system prompts & tuning
 │       │   ├── guide_runtime_service.dart # Offline LLM prompt synthesis with health context
 │       │   ├── guide_voice_service.dart   # Voice-driven guide chat (TTS + voice synthesis)
-│       │   ├── home_widget_service.dart   # Android Home Screen widget updates & deep links
+│       │   ├── home_widget_service.dart   # Android & iOS Home Screen widget updates & deep links
 │       │   ├── meal_photo_service.dart    # Camera & gallery image attachments for meals
 │       │   ├── ring_foreground_service.dart # Foreground service & background BLE sync isolate
 │       │   ├── ring_history_cache_service.dart # Offline cache of ring history pulls
 │       │   ├── ring_order_pricing.dart    # Ring SKU pricing & discounts
 │       │   ├── ring_order_service.dart    # Ring order database operations
-│       │   ├── ring_order_tx_data.dart    # Solana transaction memo & reference payload formats
-│       │   ├── ring_usdc_payment_service.dart # SPL USDC transfer transaction builder & sender
 │       │   ├── vitals_notification_service.dart # Local notification scheduler for health alerts
 │       │   └── vyana_storage_service.dart # App storage directory manager
 │       ├── shell/
@@ -83,15 +80,15 @@ vyana_app/
 │       │   ├── guide_service.dart         # Active guide state & messaging stream
 │       │   ├── home_dashboard.dart        # Home dashboard metric aggregates & readiness
 │       │   ├── location_service.dart      # GPS geolocation stream for outdoor activities
-│       │   ├── reown_wallet_service.dart  # Reown AppKit / WalletConnect controller
 │       │   ├── ring_controller.dart       # PRANA ring BLE controller & state machine
 │       │   ├── session_controller.dart    # Active practice session state manager
 │       │   ├── session_sync.dart          # Session database sync & persistence
+│       │   ├── reown_wallet_service.dart  # Reown AppKit / WalletConnect controller
 │       │   ├── solana_mobile_wallet_service.dart # Solana Mobile Wallet Adapter controller
 │       │   ├── user_profile_controller.dart # User profile state notifier
 │       │   ├── voice_cue_service.dart     # Spoken audio cues for exercise intervals/splits
-│       │   ├── wallet_controller.dart     # Unified Web3 wallet controller
-│       │   └── wallet_platform.dart       # Platform-specific wallet selection
+│       │   ├── wallet_controller.dart     # Wallet session, both connection routes
+│       │   └── wallet_platform.dart       # Detects a Solana phone (Seeker, Saga)
 │       ├── theme/                         # App theme, typography (Manrope), and color tokens
 │       ├── wellness/                      # High-level wellness state & readiness calculations
 │       └── widgets/                       # Reusable UI primitives, buttons, sheets, and charts
@@ -145,12 +142,10 @@ vyana_app/
 - **AI Refinement**: On-demand guide analysis for journal entries (e.g., Ravi analyzing dream themes, Tara reviewing meal balance).
 
 ### 3.5 Solana & Web3 Integration
-- **Dual Wallet Backends (`WalletController`)**:
-  - **Solana Mobile Wallet Adapter (MWA)**: Used on Solana Mobile devices (Saga, Seeker) for zero-friction native signing.
-  - **Reown AppKit (WalletConnect v2)**: Cross-platform fallback for standard Android and iOS devices supporting Solana and Ethereum.
-- **In-App PRANA Hardware Store (`RingOrderScreen`, `RingUsdcPaymentService`)**:
-  - Native checkout to purchase PRANA smart rings using SPL-USDC on Solana.
-  - Generates parameterized transfer transactions with on-chain `memo` instructions containing order IDs, referral codes, and size choices for automated fulfillment.
+- **Optional wallet, opened from You → Wallet, on every phone** (`WalletController`, `WalletScreen`):
+  - **Solana phones (Seeker, Saga)**: Mobile Wallet Adapter only. `isSolanaMobileDevice()` keeps Reown from starting there.
+  - **iPhone and other Android phones**: Reown AppKit (WalletConnect), Solana and Ethereum. It starts when Wallet opens, never at launch. The project ID comes from `.env`.
+- **Ring orders**: buying opens seeknirvana.com in the browser; `RingOrdersScreen` only lists orders placed in earlier versions.
 
 ---
 
@@ -193,7 +188,7 @@ Refer to [`docs/building.md`](file:///Users/shachindra/Projects/SeekNirvana/vyan
 
 - **`googlePlay`** (Default): Standard Android build with Reown AppKit and Google Play Services compatibility.
 - **`dappStore`**: Optimized for Solana Mobile devices (Saga, Seeker) with direct Solana Mobile Wallet Adapter integration and Seed Vault support.
-- **iOS**: Targets iOS 16.0+ via Xcode schemes matching the Android flavors.
+- **iOS**: Targets iOS 16.0+ via Xcode schemes matching the Android flavors, signed by Seek Nirvana Ltd (`VJ9JM65S89`). The home-screen widgets are the `VyanaWidget` extension target — see `ios/VyanaWidget/SETUP.md`.
 
 ---
 
