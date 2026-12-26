@@ -13,7 +13,7 @@ import 'package:vyana/src/theme/app_theme.dart';
 import 'package:vyana/src/widgets/primitives.dart';
 import 'package:vyana/src/wellness/wellness_state.dart';
 import 'package:vyana_sdk/vyana_sdk.dart'
-    show DeviceAppControlMeasureHealthDataType;
+    show DeviceAppControlMeasureHealthDataType, RingUnpairResult;
 
 /// A SVARA can report stress and nothing else about the body. No screen may
 /// then promise a figure that will never come, or an ECG.
@@ -92,6 +92,28 @@ class _UnsyncedRing extends _FakeRing {
   @override
   DateTime? get lastSyncedAt =>
       DateTime.now().subtract(const Duration(days: 2));
+}
+
+class _NoRing extends _FakeRing {
+  _NoRing({required this.isReady}) : super(RingKind.prana, tracks: true);
+
+  @override
+  final bool isReady;
+  @override
+  bool get hasRingContext => false;
+}
+
+class _PairedRing extends _UnsyncedRing {
+  _PairedRing(super.kind) : super(tracks: true);
+
+  int unpaired = 0;
+  @override
+  bool get isReady => true;
+  @override
+  Future<RingUnpairResult> unpairCurrentRing() async {
+    unpaired++;
+    return const RingUnpairResult(unpaired: true);
+  }
 }
 
 const _heartAndOxygen = {
@@ -272,6 +294,56 @@ void main() {
       await finish(tester);
     });
     }
+  }
+
+  for (final ready in [true, false]) {
+    testWidgets('Home names both rings before one is paired, ready: $ready',
+        (tester) async {
+      await show(tester, const HomeScreen(), _NoRing(isReady: ready));
+      final said = words(tester);
+      expect(
+        said,
+        containsAll([
+          'Pair your PRANA or SVARA, and what it measures fills in here.',
+          'No ring yet? Order PRANA',
+        ]),
+      );
+      expect(said.where((w) => w.contains('30 days')), isEmpty);
+      final pair = tester.widget<Cta>(find.ancestor(
+          of: find.text('Pair my ring'), matching: find.byType(Cta)));
+      expect(pair.disabled, !ready);
+      expect(said.contains('Starting the ring service…'), !ready);
+      await finish(tester);
+    });
+  }
+
+  for (final kind in RingKind.values) {
+    testWidgets('You asks before it unpairs a ${kind.name}', (tester) async {
+      final ring = _PairedRing(kind);
+      await show(tester, const YouScreen(), ring);
+      Future<void> tap(Finder what) async {
+        await tester.tap(what);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      final question = find.text('Unpair your ${kind.ringName}?');
+      await tap(find.text('Unpair'));
+      expect(question, findsOneWidget);
+      expect(ring.unpaired, 0);
+      await tap(find.text('Cancel'));
+      expect(question, findsNothing);
+      expect(ring.unpaired, 0);
+
+      await tap(find.text('Unpair'));
+      // The row's own label is behind the question.
+      await tap(find.text('Unpair').last);
+      expect(ring.unpaired, 1);
+      expect(find.text('${kind.ringName} unpaired.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await finish(tester);
+    });
   }
 
   testWidgets('hold to talk is offered by a ring that has a mic',

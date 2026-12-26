@@ -17,8 +17,15 @@ class _FakeRing extends RingRepository {
   final bool answersDirectly;
   final bool answersScan;
   bool connected = false;
+  bool unpairs = true;
   int state = BluetoothState.on;
   final log = <String>[];
+
+  /// What happens while the ring is busy with each of these.
+  Future<void> Function()? duringCheck;
+  Future<void> Function()? duringScan;
+  Future<void> Function()? duringConnect;
+  Future<void> Function()? duringUnpair;
 
   @override
   Future<void> initialize(
@@ -31,7 +38,25 @@ class _FakeRing extends RingRepository {
   @override
   Future<int?> bluetoothState() async => state;
   @override
-  Future<DeviceBasicSnapshot?> probeConnectedBasicInfo() async => null;
+  Future<DeviceBasicSnapshot?> probeConnectedBasicInfo() async {
+    await duringCheck?.call();
+    return null;
+  }
+
+  @override
+  Future<bool> disconnect() async {
+    connected = false;
+    return true;
+  }
+
+  @override
+  Future<RingUnpairResult> unpair() async {
+    log.add('unpair');
+    connected = false;
+    await duringUnpair?.call();
+    return RingUnpairResult(unpaired: unpairs);
+  }
+
   @override
   Future<String?> connectedRingMac() async => null;
   @override
@@ -48,6 +73,7 @@ class _FakeRing extends RingRepository {
   @override
   Future<List<dynamic>> scanDevices({int seconds = 6}) async {
     log.add('scan');
+    await duringScan?.call();
     return [
       if (answersScan) {'name': 'PRANA', 'macAddress': _address},
     ];
@@ -56,6 +82,7 @@ class _FakeRing extends RingRepository {
   @override
   Future<bool> connect(dynamic device) async {
     log.add('connect');
+    await duringConnect?.call();
     return connected = answersScan;
   }
 
@@ -90,6 +117,8 @@ void main() {
     final controller = RingController(repository: repo);
     addTearDown(controller.dispose);
     await controller.initialize();
+    // Joins the reconnect that starting begins, however long it takes.
+    await controller.reconnectSavedRing();
     for (var i = 0; i < 40; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
@@ -122,6 +151,84 @@ void main() {
     final c = await launch(repo, RingKind.prana);
     expect(repo.log, ['start prana', 'reconnect $_address', 'scan']);
     expect(c.isConnected, isFalse);
+  });
+
+  test('a PRANA unpaired during the check is not called again', () async {
+    final repo = _FakeRing();
+    final c = await launch(repo, RingKind.prana);
+    repo.log.clear();
+    repo.duringCheck = () async {
+      repo.duringCheck = null;
+      await c.unpairCurrentRing();
+    };
+    expect(await c.reconnectSavedRing(force: true), isFalse);
+    expect(repo.log, ['unpair']);
+    expect(c.pairedRing, isNull);
+  });
+
+  test('a PRANA unpaired during the scan is not paired again', () async {
+    final repo = _FakeRing(answersScan: true);
+    final c = await launch(repo, RingKind.prana);
+    await c.disconnect();
+    repo.log.clear();
+    repo.duringScan = () async {
+      repo.duringScan = null;
+      await c.unpairCurrentRing();
+    };
+    expect(await c.reconnectSavedRing(force: true), isFalse);
+    expect(repo.log, ['reconnect $_address', 'scan', 'unpair']);
+    expect(c.pairedRing, isNull);
+    expect(c.isConnected, isFalse);
+  });
+
+  test('a PRANA unpaired while it connects is let go of', () async {
+    final repo = _FakeRing(answersScan: true);
+    final c = await launch(repo, RingKind.prana);
+    await c.disconnect();
+    repo.log.clear();
+    repo.duringConnect = () async {
+      repo.duringConnect = null;
+      await c.unpairCurrentRing();
+    };
+    expect(await c.reconnectSavedRing(force: true), isFalse);
+    expect(repo.log, ['reconnect $_address', 'scan', 'connect', 'unpair']);
+    expect(repo.connected, isFalse);
+    expect(c.pairedRing, isNull);
+    // The next ring pairs as usual.
+    expect(
+      await c.connect(const {'name': 'PRANA', 'macAddress': _address}),
+      isTrue,
+    );
+    expect(c.pairedRing, isNotNull);
+  });
+
+  // Unpairing ends the connection first, and the poll looks every 2 seconds.
+  for (final kind in RingKind.values) {
+    test('a ${kind.name} is not called back while it is unpaired', () async {
+      final repo = _FakeRing(answersDirectly: true);
+      final c = await launch(repo, kind);
+      expect(c.isConnected, isTrue);
+      repo.log.clear();
+      bool? calledBack;
+      repo.duringUnpair = () async {
+        await c.disconnect();
+        calledBack = await c.reconnectSavedRing(force: true);
+      };
+      expect((await c.unpairCurrentRing()).unpaired, isTrue);
+      expect(calledBack, isFalse);
+      expect(repo.log, ['unpair']);
+      expect(c.pairedRing, isNull);
+    });
+  }
+
+  test('a ring that could not be unpaired is reconnected again', () async {
+    final repo = _FakeRing(answersDirectly: true)..unpairs = false;
+    final c = await launch(repo, RingKind.svara);
+    expect((await c.unpairCurrentRing()).unpaired, isFalse);
+    await c.disconnect();
+    repo.log.clear();
+    expect(await c.reconnectSavedRing(force: true), isTrue);
+    expect(repo.log.first, 'reconnect $_address');
   });
 
   test('a SVARA is left to its own SDK, which does the looking', () async {

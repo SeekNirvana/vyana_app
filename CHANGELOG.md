@@ -101,6 +101,12 @@
   past practices no longer carry over from one ring to the next.
 - A sync still running when a ring is unpaired can no longer save that ring
   again.
+- Unpairing a PRANA asks first, as it does for a SVARA. Both can also be
+  unpaired from You.
+- Without a ring, Home names both PRANA and SVARA and offers pairing first.
+- Vyana could call a ring back while it was being unpaired. It was then paired
+  again, kept connecting in the background with no ring shown, or, with a
+  SVARA, brought up a Bluetooth pairing request.
 - The README no longer says nothing ever leaves the phone (Nova can use an AI
   server you set up), and gives the right size for Nova's model.
 - Vyana no longer freezes while Nova's voice is loaded or prepared. On Android
@@ -140,9 +146,10 @@
 - Tried on one SVARA with one Android phone and one iPhone: pairing, Check
   vitals, its history with sleep, and holding it to talk. With a PRANA:
   finding it, pairing, its history, naming it, and coming back by itself
-  after it was gone. On the iPhone also switching between the two, both ways,
-  and the new readings with each ring. Not tried yet: those readings and the
-  switch on Android, exporting before a switch, and a SVARA that sends sound.
+  after it was gone. On both phones also switching between the two, both ways,
+  and the new readings, though with a PRANA on Android only heart rate and
+  Cancel. Not tried on a ring yet: the fix to unpairing above, exporting
+  before a switch, and a SVARA that sends sound.
 - Syncing a SVARA takes 12 to 19 seconds on iPhone, against about 3 on Android.
   Its step counts have not been compared between the two.
 - A SVARA's HRV may be on another scale than a PRANA's. Compare it with

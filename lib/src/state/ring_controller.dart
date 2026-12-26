@@ -1337,6 +1337,7 @@ class RingController extends ChangeNotifier {
     final pairedRing = _pairedRing;
     if (!_isReady ||
         pairedRing == null ||
+        _isUnpairing ||
         _isConnected ||
         _isConnecting ||
         _isAutoReconnecting) {
@@ -1387,6 +1388,9 @@ class RingController extends ChangeNotifier {
         _resetReconnectBackoff();
         return true;
       }
+      // Unpaired during the check. Calling the ring now would make its SDK
+      // keep it, and reconnect to it by itself from then on.
+      if (_disposed || _ringHasGone) return false;
       // Bug 18 (2): a direct BLE connect by address is allowed in the
       // background, where Android throttles scanning. Try it before paying
       // for a six-second scan.
@@ -1394,7 +1398,7 @@ class RingController extends ChangeNotifier {
         _resetReconnectBackoff();
         return true;
       }
-      if (_disposed) return false;
+      if (_disposed || _ringHasGone) return false;
       if (_isConnected) return true;
       // SVARA's own SDK has already looked for it.
       if (pairedRing.kind == RingKind.svara) {
@@ -1415,6 +1419,8 @@ class RingController extends ChangeNotifier {
         return false;
       }
       final devices = await _repo.scanDevices(seconds: 6);
+      // Unpaired during the scan: connecting would pair it again.
+      if (_disposed || _ringHasGone) return false;
       final matchingDevice = pairedRing.matchingDevice(devices);
       if (matchingDevice == null) {
         if (_disposed) return false;
@@ -1447,6 +1453,26 @@ class RingController extends ChangeNotifier {
           _isUserReconnecting = false;
         });
       }
+    }
+  }
+
+  /// True from the tap on Unpair until it is done or has failed. The ring's
+  /// connection goes first, and the 2-second poll would call it back.
+  bool _isUnpairing = false;
+  int _unpairings = 0;
+
+  bool get isUnpairing => _isUnpairing;
+
+  bool get _ringHasGone => _isUnpairing || _pairedRing == null;
+
+  Future<T> _whileUnpairing<T>(Future<T> Function() unpair) async {
+    _isUnpairing = true;
+    _unpairings++;
+    try {
+      return await unpair();
+    } finally {
+      _isUnpairing = false;
+      if (!_disposed) _set(() {});
     }
   }
 
@@ -1487,7 +1513,7 @@ class RingController extends ChangeNotifier {
   Future<bool> _reconnectDirectly(SavedPranaRing ring) async {
     if (!await _repo.reconnect(ring) || _disposed) return false;
     // Unpaired while it was being looked for.
-    if (_pairedRing == null) {
+    if (_ringHasGone) {
       await _repo.disconnect();
       return false;
     }
@@ -1521,9 +1547,15 @@ class RingController extends ChangeNotifier {
       _status = 'Connecting to ${deviceLabel(device)}';
     });
 
+    final unpairings = _unpairings;
     try {
       final connected = await _repo.connect(device);
       if (_disposed) return false;
+      // Unpaired meanwhile: saving it now would pair it again.
+      if (unpairings != _unpairings) {
+        if (connected) await _repo.disconnect();
+        return false;
+      }
       _set(() {
         _isConnected = connected;
         _status = connected
@@ -1755,7 +1787,10 @@ class RingController extends ChangeNotifier {
     });
   }
 
-  Future<RingUnpairResult> unpairCurrentRing() async {
+  Future<RingUnpairResult> unpairCurrentRing() =>
+      _whileUnpairing(_unpairCurrentRing);
+
+  Future<RingUnpairResult> _unpairCurrentRing() async {
     final ringName = ringKind.ringName;
     _set(() => _status = 'Unpairing $ringName');
     final result = await _repo.unpair();
@@ -1768,11 +1803,11 @@ class RingController extends ChangeNotifier {
   }
 
   /// Unpairs a ring that is lost, or will not answer.
-  Future<void> removeCurrentRing() async {
-    final ringName = ringKind.ringName;
-    await _repo.forget();
-    if (!_disposed) await _finishUnpairing(ringName);
-  }
+  Future<void> removeCurrentRing() => _whileUnpairing(() async {
+        final ringName = ringKind.ringName;
+        await _repo.forget();
+        if (!_disposed) await _finishUnpairing(ringName);
+      });
 
   Future<void> _finishUnpairing(String ringName) async {
     await _clearAllLocalRingData();
@@ -1831,21 +1866,24 @@ class RingController extends ChangeNotifier {
       );
     }
 
-    // A ring that has just been reset may not answer this.
-    final unpaired = await _repo.unpair();
-    if (!unpaired.unpaired) await _repo.forget();
-    await _clearAllLocalRingData();
-    if (_disposed) {
-      return const RingResetResult(success: false, message: 'Reset cancelled.');
-    }
+    return _whileUnpairing(() async {
+      // A ring that has just been reset may not answer this.
+      final unpaired = await _repo.unpair();
+      if (!unpaired.unpaired) await _repo.forget();
+      await _clearAllLocalRingData();
+      if (_disposed) {
+        return const RingResetResult(
+            success: false, message: 'Reset cancelled.');
+      }
 
-    _applyUnpairedRingState(status: '$ringName reset — pair again from You');
-    return RingResetResult(
-      success: true,
-      message: unpaired.manualStepNeeded
-          ? 'Ring and local vitals cleared. $kForgetInBluetoothSettings'
-          : 'Ring and local vitals cleared. Pair again from You when ready.',
-    );
+      _applyUnpairedRingState(status: '$ringName reset — pair again from You');
+      return RingResetResult(
+        success: true,
+        message: unpaired.manualStepNeeded
+            ? 'Ring and local vitals cleared. $kForgetInBluetoothSettings'
+            : 'Ring and local vitals cleared. Pair again from You when ready.',
+      );
+    });
   }
 
   void _applyUnpairedRingState({required String status}) {

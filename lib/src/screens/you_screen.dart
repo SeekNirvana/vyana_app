@@ -438,6 +438,16 @@ class YouScreen extends ConsumerWidget {
                 label: 'Disconnect',
                 onTap: c.isConnected ? c.disconnect : null,
               ),
+              if (c.pairedRing != null)
+                SettingsRow(
+                  icon: 'x',
+                  iconColor: t.heading,
+                  label: c.isUnpairing ? 'Unpairing…' : 'Unpair',
+                  subtitle: 'To use another ring or phone',
+                  onTap: c.isReady && !c.isUnpairing
+                      ? () => _unpairRing(context, c)
+                      : null,
+                ),
               SettingsRow(
                 icon: 'alert',
                 iconColor: t.vit('hr'),
@@ -872,6 +882,20 @@ class YouScreen extends ConsumerWidget {
     }
   }
 
+
+  Future<void> _unpairRing(BuildContext context, RingController c) async {
+    final ringName = c.ringKind.ringName;
+    final unpaired = await unpairWithHelp(context, c);
+    if (unpaired == null || !context.mounted) return;
+    showVyanaSnackBar(
+      context,
+      message: unpaired
+          ? '$ringName unpaired.'
+          : 'Couldn\'t unpair your ring. Keep it close and try again.',
+      icon: unpaired ? 'check' : 'alert',
+      success: unpaired,
+    );
+  }
 
   Future<void> _confirmResetRing(
     BuildContext context,

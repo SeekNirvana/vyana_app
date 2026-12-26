@@ -1727,7 +1727,7 @@ class _DiscoverRingPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          MonoEyebrow('PRANA RING', size: 9.5),
+          MonoEyebrow('YOUR RING', size: 9.5),
           const SizedBox(height: 6),
           Text(
             'Wear your vitals.',
@@ -1735,30 +1735,29 @@ class _DiscoverRingPanel extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Heart rate, sleep and readiness unlock when you wear the ring. '
-            'Black · sizes 7–13 · ships in 30 days.',
+            'Pair your PRANA or SVARA, and what it measures fills in here.',
             style: VyanaType.bodySm.copyWith(color: t.textSec, height: 1.45),
           ),
           const SizedBox(height: 14),
           Cta(
-            label: 'Buy PRANA ring',
-            icon: 'ring',
-            onTap: () => openRingOrder(context),
+            label: 'Pair my ring',
+            icon: 'bluetooth',
+            disabled: !controller.isReady,
+            onTap: () => openScanner(context, controller),
           ),
           const SizedBox(height: 10),
+          // The shop sells PRANA only.
           Align(
             alignment: Alignment.center,
             child: TextButton(
-              onPressed: controller.isReady
-                  ? () => openScanner(context, controller)
-                  : null,
+              onPressed: () => openRingOrder(context),
               child: Text(
-                'Already have a ring? Pair now',
+                'No ring yet? Order PRANA',
                 style: VyanaType.label.copyWith(color: t.gold),
               ),
             ),
           ),
-          // Item 111: when Pair now is greyed out, the reason and a Retry.
+          // Item 111: when Pair is greyed out, the reason and a Retry.
           if (!controller.isReady)
             Align(
               alignment: Alignment.center,

@@ -77,20 +77,23 @@ Future<bool> confirmRingForThisPhone(
 /// changed their mind.
 Future<bool?> unpairWithHelp(BuildContext context, RingController c) async {
   final kind = c.ringKind;
-  if (kind == RingKind.svara) {
-    // Unpairing clears the synced vitals, and this ring cannot give the older
-    // ones back.
-    final agreed = await showVyanaConfirmDialog<bool>(
-      context: context,
-      title: 'Unpair your ${kind.ringName}?',
-      message: 'Its vitals, sleep and steps are cleared from this phone. If '
-          'you pair it again it can only give back the last seven days.\n\n'
-          'Your voice notes stay. Recordings that are still on the ring are '
-          'not on this phone.',
-      confirmLabel: 'Unpair',
-    );
-    if (agreed != true) return null;
-  }
+  // Unpairing clears the synced vitals, and the ring may not have the older
+  // ones any more.
+  final agreed = await showVyanaConfirmDialog<bool>(
+    context: context,
+    title: 'Unpair your ${kind.ringName}?',
+    message: kind == RingKind.svara
+        ? 'Its vitals, sleep and steps are cleared from this phone. If '
+            'you pair it again it can only give back the last seven days.\n\n'
+            'Your voice notes stay. Recordings that are still on the ring are '
+            'not on this phone.'
+        : 'Its vitals, sleep and steps are cleared from this phone. If '
+            'you pair it again it can only give back what it still has '
+            'stored.\n\n'
+            'Your ECGs stay until you pair a different ring.',
+    confirmLabel: 'Unpair',
+  );
+  if (agreed != true) return null;
   final result = await c.unpairCurrentRing();
   var manualStep = result.manualStepNeeded;
   if (!result.unpaired) {
