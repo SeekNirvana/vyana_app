@@ -28,9 +28,8 @@ class VoiceCueService {
   int _epoch = 0;
 
   /// Item 130: generates [phrases] ahead of time so each plays the moment
-  /// it is asked for. Done before a pacer starts: generation holds up the
-  /// main isolate while it runs, and inside a running pacer that is the
-  /// stall that made the countdown drift.
+  /// it is asked for. Done before a pacer starts: made when it is due, a cue
+  /// would be a second or two late.
   Future<void> prepare(Iterable<String> phrases) async {
     if (!await NovaVoiceService.instance.ensureLoaded()) return;
     for (final phrase in phrases) {

@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_gemma/core/model.dart';
+import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -57,6 +57,11 @@ class OnDeviceModel {
   bool fitsIn(int? ramMb) => ramMb == null || ramMb >= wantsRamMb;
 }
 
+/// Said instead of offering the download on a phone that cannot run it.
+const String kModelNeedsNewerAndroid =
+    'Running Nova on the phone needs Android 11 or newer. On this phone she '
+    'can use an AI server you set up yourself.';
+
 /// One model, until a second one can actually answer.
 ///
 /// Three were tried here. Qwen3 4B Instruct (2.7 GB) is larger than Gemma
@@ -80,16 +85,16 @@ class OnDeviceModel {
 ///
 /// So this is not a size or a quality problem and no entry in this list can
 /// work around it: for `.litertlm` on Android, LiteRT-LM applies the chat
-/// template itself, and flutter_gemma 0.13.6 hands it something the Qwen3
-/// template renders away. Gemma's template path is the one that works.
+/// template itself, and flutter_gemma 0.13.6 handed it something the Qwen3
+/// template rendered away. Gemma's template path is the one that works.
 ///
 /// There is no ungated small Gemma-family `.litertlm` to put here instead —
 /// Gemma3-1B-IT and Gemma2-2B-IT both answer 401 without a Hugging Face
-/// licence acceptance, which this app has no way to carry. flutter_gemma is
-/// at 1.11.4 against our 0.13.6, so the way to a second model is that
-/// upgrade, re-tested against this exact prefill log. A phone too small for
-/// Gemma is served by an endpoint until then, one tap away on the same
-/// screen.
+/// licence acceptance, which this app has no way to carry. The runtime has
+/// since moved to flutter_edge_ai, whose Qwen3 path is new; before a second
+/// model goes in this list it has to answer on a real phone. A phone too
+/// small for Gemma is served by an endpoint until then, one tap away on the
+/// same screen.
 const List<OnDeviceModel> kOnDeviceModels = <OnDeviceModel>[
   OnDeviceModel(
     id: 'gemma-e2b',
@@ -97,7 +102,10 @@ const List<OnDeviceModel> kOnDeviceModels = <OnDeviceModel>[
     url: 'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/'
         'resolve/main/gemma-4-E2B-it.litertlm',
     bytes: 2588147712,
-    modelType: ModelType.gemmaIt,
+    // Gemma 4, not the older Gemma family: past 2,048 tokens on the GPU the
+    // engine then runs at full precision. At half precision Gemma 4 copies
+    // numbers wrongly out of a long prompt, and Nova's prompt is numbers.
+    modelType: ModelType.gemma4,
     fileType: ModelFileType.litertlm,
     blurb: 'Steady, and the one Nova was written against.',
     wantsRamMb: 6 * 1024,

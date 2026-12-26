@@ -102,14 +102,32 @@ class HrZoneBar extends StatelessWidget {
   }
 }
 
+/// The "Now HR" figure, or the last one with its age.
+(String, String) _nowHr(int? hr, ({int bpm, Duration age})? stale) {
+  if (hr != null) return ('$hr', 'Now HR');
+  if (stale != null) return ('${stale.bpm}', readingAgeLabel(stale.age));
+  return ('—', 'Now HR');
+}
+
 class LiveHrReadout extends StatelessWidget {
-  const LiveHrReadout({super.key, required this.hr, this.big = false});
+  const LiveHrReadout({
+    super.key,
+    required this.hr,
+    this.stale,
+    this.big = false,
+  });
+
+  /// The live reading, or null.
   final int? hr;
+
+  /// Shown with its age while there is no live one.
+  final ({int bpm, Duration age})? stale;
   final bool big;
 
   @override
   Widget build(BuildContext context) {
     final t = context.vyana;
+    final old = hr == null ? stale : null;
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -117,11 +135,12 @@ class LiveHrReadout extends StatelessWidget {
       children: [
         VyanaIcon('heart', size: big ? 22 : 16, color: t.vit('hr')),
         const SizedBox(width: 8),
-        Text(hr == null ? '—' : '$hr',
+        Text('${hr ?? old?.bpm ?? '—'}',
             style: VyanaType.titleSerif.copyWith(
-                color: t.text, fontSize: big ? 40 : 24)),
+                color: old == null ? t.text : t.textMuted,
+                fontSize: big ? 40 : 24)),
         const SizedBox(width: 4),
-        Text('bpm', style: VyanaType.caption.copyWith(color: t.textMuted)),
+        Text(old == null ? 'bpm' : 'bpm · ${readingAgeLabel(old.age)}', style: VyanaType.caption.copyWith(color: t.textMuted)),
       ],
     );
   }
@@ -187,10 +206,13 @@ class IndoorBody extends StatelessWidget {
               style: VyanaType.displaySerif.copyWith(
                   color: t.text, fontSize: 68, height: 1)),
           const SizedBox(height: 6),
-          LiveHrReadout(hr: v, big: true),
-          const SizedBox(height: 24),
-          HrZoneBar(hr: v, age: controller.userAge),
-          const SizedBox(height: 20),
+          if (controller.hasHeartRate) ...[
+            LiveHrReadout(
+                hr: v, stale: controller.staleHeartRate, big: true),
+            const SizedBox(height: 24),
+            HrZoneBar(hr: v, age: controller.userAge),
+            const SizedBox(height: 20),
+          ],
           if (controller.hrSeries.length > 1)
             Sparkline(
               data: controller.hrSeries.map((e) => e.toDouble()).toList(),
@@ -462,14 +484,19 @@ class _GpsBodyState extends State<GpsBody> {
                 icon: 'gauge',
                 accent: widget.accent,
               ),
-              const SizedBox(width: 8),
-              _BigStat(
-                value: v == null ? '—' : '$v',
-                unit: 'bpm',
-                label: 'Heart rate',
-                icon: 'heart',
-                accent: context.vyana.vit('hr'),
-              ),
+              if (c.hasHeartRate) ...[
+                const SizedBox(width: 8),
+                _BigStat(
+                  value: '${v ?? c.staleHeartRate?.bpm ?? '—'}',
+                  unit: 'bpm',
+                  label: switch (v == null ? c.staleHeartRate : null) {
+                    null => 'Heart rate',
+                    final old => 'Heart rate · ${readingAgeLabel(old.age)}',
+                  },
+                  icon: 'heart',
+                  accent: context.vyana.vit('hr'),
+                ),
+              ],
             ],
           ),
         ),
@@ -486,11 +513,13 @@ class _GpsBodyState extends State<GpsBody> {
             (_fmtDuration(c.elapsed), 'time'),
           ]),
         ),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: HrZoneBar(hr: v, age: c.userAge),
-        ),
+        if (c.hasHeartRate) ...[
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: HrZoneBar(hr: v, age: c.userAge),
+          ),
+        ],
         const SizedBox(height: 16),
       ],
     );
@@ -772,7 +801,8 @@ class _StrengthBodyState extends State<StrengthBody> {
                 color: t.text, fontSize: 64, height: 1),
           ),
           const SizedBox(height: 10),
-          LiveHrReadout(hr: hr),
+          if (widget.controller.hasHeartRate)
+            LiveHrReadout(hr: hr, stale: widget.controller.staleHeartRate),
           if (recovery != null && recovery > 0) ...[
             const SizedBox(height: 6),
             Text('Recovered $recovery bpm last rest',
@@ -856,11 +886,12 @@ class _RecoveryBodyState extends State<RecoveryBody> {
             ),
           ),
           const SizedBox(height: 24),
-          MetricTrio(items: [
-            (_baselineHr == null ? '—' : '$_baselineHr', 'Baseline HR'),
-            (hr == null ? '—' : '$hr', 'Now HR'),
-            (overThreshold ? 'High' : 'Steady', 'Status'),
-          ]),
+          if (widget.controller.hasHeartRate)
+            MetricTrio(items: [
+              (_baselineHr == null ? '—' : '$_baselineHr', 'Baseline HR'),
+              _nowHr(hr, widget.controller.staleHeartRate),
+              (overThreshold ? 'High' : 'Steady', 'Status'),
+            ]),
           const SizedBox(height: 16),
           if (overThreshold)
             Panel(
@@ -1064,26 +1095,31 @@ class _BreathBodyState extends State<BreathBody> {
           Text(_origin == null ? 'Get ready' : _breathPhaseLabels[_phase],
               style: VyanaType.titleSerif.copyWith(color: t.text, fontSize: 24)),
           const SizedBox(height: 24),
-          Row(
-            children: [
-              Text('Coherence',
-                  style: VyanaType.caption.copyWith(color: t.textSec)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(100),
-                  child: LinearProgressIndicator(
-                    value: _coherence / 100,
-                    minHeight: 8,
-                    backgroundColor: t.border,
-                    valueColor: AlwaysStoppedAnimation(widget.accent),
+          if (widget.controller.hasHeartRate)
+            Row(
+              children: [
+                Text('Coherence',
+                    style: VyanaType.caption.copyWith(color: t.textSec)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(100),
+                    child: LinearProgressIndicator(
+                      value: _coherence / 100,
+                      minHeight: 8,
+                      backgroundColor: t.border,
+                      valueColor: AlwaysStoppedAnimation(widget.accent),
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
           const SizedBox(height: 16),
-          LiveHrReadout(hr: widget.controller.heartRate),
+          if (widget.controller.hasHeartRate)
+            LiveHrReadout(
+              hr: widget.controller.heartRate,
+              stale: widget.controller.staleHeartRate,
+            ),
           const SizedBox(height: 10),
           Text(
             _clockLineFor(widget.controller),
@@ -1315,7 +1351,11 @@ class _SequenceBodyState extends State<SequenceBody> {
             ],
           ),
           const SizedBox(height: 20),
-          LiveHrReadout(hr: widget.controller.heartRate),
+          if (widget.controller.hasHeartRate)
+            LiveHrReadout(
+              hr: widget.controller.heartRate,
+              stale: widget.controller.staleHeartRate,
+            ),
           const SizedBox(height: 10),
           Text('Elapsed ${_fmtDuration(widget.controller.elapsed)}',
               style: VyanaType.mono12.copyWith(color: t.textMuted)),

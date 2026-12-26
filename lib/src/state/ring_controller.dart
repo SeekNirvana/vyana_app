@@ -3,7 +3,16 @@ part of '../../main.dart';
 /// Phases of a hands-off "Monitor all vitals" run.
 enum AllVitalsPhase { idle, reconnecting, running, syncing, done, failed }
 
-/// Owns the PRANA ring connection lifecycle, live vitals, sync, measurements
+/// A ring's own count of the day's steps, and when it gave it.
+typedef StepTotal = ({DateTime at, int steps});
+
+/// What to do about a ring the phone still holds on to. It does not say whether
+/// its own settings do that or another app.
+const String kForgetInBluetoothSettings =
+    'If your phone\'s Bluetooth settings list the ring, forget it there. If '
+    'another app for the ring is open, close it. Then it can be paired again.';
+
+/// Owns the ring connection lifecycle, live vitals, sync, measurements
 /// and ECG — ported from the original `_RingDashboardState` so behaviour is
 /// preserved. UI now reads it through [ringControllerProvider]; navigation and
 /// dialogs live in the widgets, not here.
@@ -11,10 +20,38 @@ class RingController extends ChangeNotifier {
   RingController({
     RingHistoryCacheService? historyCache,
     EcgRecordService? ecgRecords,
+    RingRecordedData? recordedData,
+    @visibleForTesting RingRepository? repository,
+    @visibleForTesting this._readingLimit,
+    @visibleForTesting this.commandLimit = const Duration(seconds: 10),
   })  : _historyCache = historyCache,
-        _ecgRecords = ecgRecords;
+        _ecgRecords = ecgRecords,
+        _repo = repository ?? RingRepository() {
+    if (recordedData != null) {
+      _keeper = RingDataKeeper(recordedData, onCleared: _forgetRecordedData);
+    }
+  }
 
-  final RingRepository _repo = RingRepository();
+  final RingRepository _repo;
+
+  /// Decides which ring's readings may be stored here. See [RingDataKeeper].
+  RingDataKeeper? _keeper;
+
+  /// Set by the provider: resets what other controllers hold in memory once
+  /// the last ring's readings have been cleared.
+  VoidCallback? onRecordedDataCleared;
+
+  /// A ring is connected that the person has not yet agreed to. It is not
+  /// saved, synced or shown as connected.
+  bool _ringOnHold = false;
+
+  /// Admissions run one at a time, and a sync waits for the one under way.
+  Future<void> _admission = Future<void>.value();
+
+  /// Goes up whenever readings are cleared, so a sync that began before it
+  /// cannot write the last ring's readings back.
+  int _dataEpoch = 0;
+
   final RingHistoryCacheService? _historyCache;
   final EcgRecordService? _ecgRecords;
 
@@ -51,6 +88,9 @@ class RingController extends ChangeNotifier {
   DateTime? _lastBatteryPoll;
   DateTime? _batteryReadAt;
   DateTime? _lastPeriodicSync;
+
+  /// Syncs with a SVARA that failed since the last one that did not.
+  int _failedSvaraSyncs = 0;
   bool _isBatteryPolling = false;
   int? _ecgPreStartRemainingSeconds;
   bool _ecgWaitingForContact = false;
@@ -74,6 +114,8 @@ class RingController extends ChangeNotifier {
   DeviceFeatureSnapshot? _features;
   RingVitals _vitals = RingVitals.empty();
   RingHistory _history = RingHistory.empty();
+  HeartRateReading? _lastHeartRate;
+  StepTotal? _lastStepTotal;
   bool _historyHydratedFromCache = false;
   DateTime? _cachedHistorySyncedAt;
   HistoryLogStatus _historyLogStatus = HistoryLogStatus.empty();
@@ -106,6 +148,42 @@ class RingController extends ChangeNotifier {
   /// and whether its raw reply has been logged yet (once per measurement).
   CapturedReading? _measuredReading;
   bool _measureReplyLogged = false;
+
+  /// Item 149: how long a reading of [type] may take, with starting it. A SVARA
+  /// gives its final value after about 46 seconds and ends one without after
+  /// 60. A PRANA had no blood oxygen or HRV after 30, and was still measuring.
+  Duration readingLimitFor(DeviceAppControlMeasureHealthDataType type) =>
+      _readingLimit ??
+      Duration(
+        seconds: _repo.activeKind == RingKind.svara ||
+                type == DeviceAppControlMeasureHealthDataType.bloodOxygen ||
+                type == DeviceAppControlMeasureHealthDataType.hrv
+            ? 65
+            : 30,
+      );
+  final Duration? _readingLimit;
+
+  /// A PRANA repeats its temperature and never says that it is done. The first
+  /// value comes after about three seconds and stays the same.
+  static const _temperatureSettles = Duration(seconds: 5);
+
+  /// How long the ring has to take a command.
+  final Duration commandLimit;
+
+  /// Counts up when a reading starts or is cancelled, so an answer that comes
+  /// late is known to be an old one's.
+  int _readingRun = 0;
+  int _allVitalsRun = 0;
+  DateTime? _readingFrom;
+
+  /// Whether the ring has taken the command to start.
+  bool _readingStarted = false;
+  String? _readingNotice;
+
+  /// The reading Vyana stopped, until the ring says that it is over.
+  DeviceAppControlMeasureHealthDataType? _stoppingType;
+  Completer<void>? _stopReported;
+  Future<void>? _ringStop;
 
   /// Item 133: readings taken by hand, kept so they reach the vital's list.
   /// The ring's background history does not include them.
@@ -177,6 +255,15 @@ class RingController extends ChangeNotifier {
   SavedPranaRing? get pairedRing => _pairedRing;
   bool get isReady => _isReady;
 
+  /// Changes whenever the ring's connection does. [isConnected] stays true
+  /// through a short drop, but a ring that dropped has forgotten what it was
+  /// asked to do.
+  int get linkEvents => _linkEvents;
+  int _linkEvents = 0;
+
+  /// Connected, but not admitted as the paired ring yet.
+  bool get ringOnHold => _ringOnHold;
+
   /// Why the ring SDK did not start, when it did not.
   ///
   /// Item 85 (i): the failure only reached [status], which nothing beside
@@ -220,7 +307,7 @@ class RingController extends ChangeNotifier {
   }
   bool get isSyncing => _isSyncing;
   bool get isMeasuring => _isMeasuring;
-  bool get isConnected => _isConnected;
+  bool get isConnected => _isConnected && !_ringOnHold;
   String get status => _status;
   String get testStatus => _testStatus;
   String? get activeMeasurementLabel => _activeMeasurementLabel;
@@ -256,8 +343,19 @@ class RingController extends ChangeNotifier {
   String? get allVitalsMessage => _allVitalsMessage;
   DateTime? get allVitalsFinishedAt => _allVitalsFinishedAt;
 
+  /// Whether the last check ended without a value for something it asked for.
+  bool get allVitalsMissedSome =>
+      _allVitalsPhase == AllVitalsPhase.done && _allVitalsRetakes.isNotEmpty;
+
   /// Current felt "state of being" from the latest vitals + readiness.
   WellnessState currentWellnessState() {
+    if (!tracksBody) {
+      return WellnessState.fromCheck(
+        heartRate: _vitals.heartRate,
+        bloodOxygen: _vitals.bloodOxygen,
+        temperature: _vitals.temperature,
+      );
+    }
     final dashboard = HomeDashboard.from(this);
     return WellnessState.from(
       heartRate: _vitals.heartRate,
@@ -282,6 +380,53 @@ class RingController extends ChangeNotifier {
 
   bool get supportsFindRing =>
       _features?.supports('isSupportFindDevice') ?? false;
+
+  /// Whether the ring follows the body through the day and night. When false,
+  /// screens leave out what it will never fill: readiness, sleep and HRV. A SVARA is taken not to until it has said so, its own records
+  /// outrank that, and a PRANA is never asked.
+  bool get tracksBody {
+    if (ringKind == RingKind.prana) return true;
+    if (_history.sleep.isNotEmpty ||
+        _history.combined.any((r) => (readInt(r, const ['hrv']) ?? 0) > 0)) {
+      return true;
+    }
+    return _features?.tracksBody ?? _pairedRing?.tracksBody ?? false;
+  }
+
+  /// Whether the ring measures anything, if only when it is asked. Decided
+  /// the way [tracksBody] is, which it includes.
+  bool get takesReadings =>
+      tracksBody ||
+      _history.heartRate.isNotEmpty ||
+      _history.combined.isNotEmpty ||
+      (_features?.takesReadings ?? _pairedRing?.takesReadings ?? false);
+
+  bool get countsSteps =>
+      ringKind == RingKind.prana ||
+      _history.steps.isNotEmpty ||
+      (_features?.countsSteps ?? false);
+
+  /// The paired ring has yet to say what it can do.
+  bool get awaitsFeatures =>
+      ringKind == RingKind.svara &&
+      _features == null &&
+      _pairedRing?.tracksBody == null;
+
+  /// Whether holding the ring reaches the phone. Every SVARA says when it is
+  /// held, whether or not it has a mic that can be used.
+  bool get canHoldToTalk => ringKind == RingKind.svara && !awaitsFeatures;
+
+  /// Whether the paired ring has a mic: for hold to talk, or for recordings it
+  /// keeps itself. Not every SVARA has one, so none is shown until it says so.
+  bool get hasMic =>
+      ringKind == RingKind.svara &&
+      (_reportedMic ?? _pairedRing?.hasMic ?? false);
+
+  bool? get _reportedMic {
+    if (ringKind != RingKind.svara || _features == null) return null;
+    final can = _repo.capabilities;
+    return can.holdToTalk || can.ringRecordings;
+  }
 
   /// The ring can take an ECG. There is no `isSupportStart…` key for ECG the
   /// way the seven spot vitals have; the capability lives under these three
@@ -330,8 +475,25 @@ class RingController extends ChangeNotifier {
 
   /// The outcome of the most recent one-shot measurement, kept after it ends
   /// so the detail screen can show success or failure instead of dropping
-  /// back to its default subtitle (bug 15). Cleared when a new one starts.
+  /// back to its default subtitle (bug 15). Cleared once a new one has
+  /// started on the ring (item 150).
   MeasurementOutcome? get lastMeasurement => _lastMeasurement;
+
+  /// Asked for, and the ring has not taken the command yet.
+  bool get isStartingReading =>
+      _isMeasuring && _activeMeasureType != null && !_readingStarted;
+
+  /// The ring has sent a value and is still working on the final one.
+  bool get hasFirstValue => _isMeasuring && _measuredReading != null;
+
+  /// Why the last reading could not start, if it could not.
+  String? get readingNotice => _readingNotice;
+
+  /// Whether there is a reading, or a check of all vitals, to stop.
+  bool get canCancelReading =>
+      _isMeasuring && _activeMeasureType != null ||
+      _allVitalsPhase == AllVitalsPhase.reconnecting ||
+      _allVitalsPhase == AllVitalsPhase.running;
 
   /// Item 133: readings taken by hand for [kind], oldest first.
   List<CapturedReading> capturedReadingsFor(VitalsMetricKind kind) {
@@ -367,11 +529,14 @@ class RingController extends ChangeNotifier {
   }
 
   Future<void> _keepCapturedReading(CapturedReading reading) async {
+    _capturedReadings.add(reading);
+    await _saveCapturedReadings();
+  }
+
+  Future<void> _saveCapturedReadings() async {
     await _loadCapturedReadings();
     final cutoff = DateTime.now().subtract(_capturedReadingsKeep);
-    _capturedReadings
-      ..add(reading)
-      ..removeWhere((r) => r.at.isBefore(cutoff));
+    _capturedReadings.removeWhere((r) => r.at.isBefore(cutoff));
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
@@ -385,8 +550,11 @@ class RingController extends ChangeNotifier {
 
   /// Forgets the last result — called when the user leaves the detail screen.
   void clearLastMeasurement() {
-    if (_lastMeasurement == null) return;
-    _set(() => _lastMeasurement = null);
+    if (_lastMeasurement == null && _readingNotice == null) return;
+    _set(() {
+      _lastMeasurement = null;
+      _readingNotice = null;
+    });
   }
 
   /// Whether the ring has handed over a sleep record whose sleep day is today.
@@ -407,6 +575,7 @@ class RingController extends ChangeNotifier {
   /// paired ring before noon is reason enough to wait; the retries in
   /// [_evaluateTonightSleep] decide when waiting stops.
   bool get isAwaitingTonightSleep {
+    if (!tracksBody) return false;
     if (hasTonightSleep) return false;
     if (DateTime.now().hour >= kTonightSleepGiveUpHour) return false;
     if (_gaveUpOnTonightSleepToday) return false;
@@ -511,6 +680,8 @@ class RingController extends ChangeNotifier {
         battery <= 0 ||
         battery > kBatteryRecoveredPercent ||
         _pairedRing == null ||
+        // The alert is about losing the night's sleep data.
+        !tracksBody ||
         // Item 84 (bug 47): a ring on its charger is on its way up by
         // choice. The live Android check already declines in that case;
         // the scheduled one did not, so an iPhone could be told at nine in
@@ -528,8 +699,10 @@ class RingController extends ChangeNotifier {
     );
   }
 
+  /// A SVARA has no other way to erase itself, and says so only here.
   bool get supportsFactoryReset =>
-      _features?.supports('isSupportFactorySettings') ?? false;
+      ringKind == RingKind.svara && _repo.capabilities.factoryReset ||
+      (_features?.supports('isSupportFactorySettings') ?? false);
 
   bool get supportsHealthMonitoring =>
       _features?.supportsAny(const [
@@ -566,14 +739,15 @@ class RingController extends ChangeNotifier {
     return !_onboardedRingIds.contains(id);
   }
 
-  /// True when this ring has never been set up here *and* an earlier ring's
-  /// data is still in the vault — the only case where offering to start
-  /// fresh makes sense.
-  bool get isReplacingAnotherRing {
-    final id = _pairedRing?.identityKey;
-    if (id == null) return _onboardedRingIds.isNotEmpty;
-    return _onboardedRingIds.isNotEmpty && !_onboardedRingIds.contains(id);
-  }
+  /// The last heart rate the ring sent, with the time it was taken.
+  HeartRateReading? get lastHeartRate => _lastHeartRate;
+
+  /// Today's steps as a SVARA last counted them, for a practice. Kept out of
+  /// [vitals]: on the day it was paired it also counts steps from before.
+  StepTotal? get lastStepTotal => _lastStepTotal;
+
+  /// Which ring this is. PRANA when none is paired.
+  RingKind get ringKind => _pairedRing?.kind ?? RingKind.prana;
 
   bool get foregroundServiceEnabled => _foregroundServiceEnabled;
 
@@ -651,11 +825,16 @@ class RingController extends ChangeNotifier {
       if (Platform.isAndroid) {
         FlutterForegroundTask.addTaskDataCallback(_onForegroundTaskData);
       }
+      // Before anything is loaded or synced: a switch the app was closed in
+      // the middle of, then whose readings these are, while the ring that
+      // recorded them is still the one paired.
+      await _keeper?.finishInterrupted();
+      await _keeper?.owner();
       final pairedRing = await PranaRingStore.load();
       await _loadHealthMonitoringPrefs();
       await _loadPeriodicSyncIntervalPrefs();
       await _loadRingOnboardingPrefs();
-      await _repo.initialize(_handleNativeEvent);
+      await _repo.initialize(_handleNativeEvent, savedRing: pairedRing);
       final connected = await _repo.isConnected();
       if (_disposed) return;
       _set(() {
@@ -664,10 +843,10 @@ class RingController extends ChangeNotifier {
         _isReady = true;
         _isConnected = connected;
         _status = connected
-            ? 'PRANA ring connected'
+            ? '${(pairedRing?.kind ?? RingKind.prana).ringName} connected'
             : pairedRing == null
             ? 'Ready to scan'
-            : 'Ready to reconnect PRANA ring';
+            : 'Ready to reconnect ${pairedRing.kind.ringName}';
       });
       _startConnectionStateWatcher();
       _publishMeasurementSnapshot();
@@ -796,6 +975,10 @@ class RingController extends ChangeNotifier {
   void _evaluateTonightSleep() {
     _tonightSleepRetryTimer?.cancel();
     _tonightSleepRetryTimer = null;
+    if (!tracksBody) {
+      _awaitingTonightSleep = false;
+      return;
+    }
 
     if (hasTonightSleep) {
       _tonightSleepRetries = 0;
@@ -840,10 +1023,28 @@ class RingController extends ChangeNotifier {
     final now = DateTime.now();
     if (_lastPeriodicSync != null &&
         now.difference(_lastPeriodicSync!) <
-            Duration(minutes: _periodicSyncIntervalMinutes)) {
+            nextSyncAfter(
+              Duration(minutes: _periodicSyncIntervalMinutes),
+              failedSvaraSyncs: _failedSvaraSyncs,
+            )) {
       return;
     }
     unawaited(_syncDeviceData());
+  }
+
+  /// How long after a sync the next one starts by itself.
+  ///
+  /// A SVARA can leave a request unanswered, for one while it is held, and
+  /// then its whole sync fails. The first three times it is asked again after
+  /// a minute.
+  @visibleForTesting
+  static Duration nextSyncAfter(
+    Duration interval, {
+    required int failedSvaraSyncs,
+  }) {
+    const soon = Duration(minutes: 1);
+    final again = failedSvaraSyncs > 0 && failedSvaraSyncs <= 3;
+    return again && soon < interval ? soon : interval;
   }
 
   bool _applyBluetoothStateToModel(
@@ -856,6 +1057,7 @@ class RingController extends ChangeNotifier {
     final failedConnectionEvent =
         bluetoothState == BluetoothState.connectFailed;
     final bluetoothOffEvent = bluetoothState == BluetoothState.off;
+    final wasOff = _bluetoothIsOff;
     _bluetoothIsOff = bluetoothOffEvent;
     final disconnectedEvent =
         bluetoothState == BluetoothState.disconnected || bluetoothOffEvent;
@@ -865,8 +1067,12 @@ class RingController extends ChangeNotifier {
             _connectionStateGracePeriod;
 
     // Bluetooth coming back is the one moment a ring is most likely in reach
-    // again, so the grown backoff must not hold the next attempt off.
-    if (bluetoothOnEvent && !_isConnected) {
+    // again, so the grown backoff must not hold the next attempt off. SVARA's
+    // SDK also says "on" at every poll while its ring is away, which would
+    // keep the phone connecting without a pause.
+    if (bluetoothOnEvent &&
+        !_isConnected &&
+        (wasOff || _pairedRing?.kind != RingKind.svara)) {
       _resetReconnectBackoff();
       _lastReconnectAttempt = null;
     }
@@ -893,7 +1099,7 @@ class RingController extends ChangeNotifier {
           )) {
         _offlineAlertArmedAt = now;
         unawaited(
-          VitalsNotificationService.instance.scheduleRingOfflineAlert(now),
+          VitalsNotificationService.instance.scheduleRingOfflineAlert(now, tracksBody: tracksBody),
         );
       }
       _resetReconnectBackoff();
@@ -920,11 +1126,11 @@ class RingController extends ChangeNotifier {
 
     if (failedConnectionEvent || disconnectedEvent) {
       _isConnected = false;
+      _ringOnHold = false;
       _isConnecting = false;
       _isSyncing = false;
       _measurementTimeout?.cancel();
-      _isMeasuring = false;
-      _activeMeasurementLabel = null;
+      _clearReading();
 
       final message = bluetoothOffEvent
           ? 'Bluetooth is off'
@@ -965,6 +1171,7 @@ class RingController extends ChangeNotifier {
         readInt(map, const [NativeEventType.bluetoothStateChange]);
     final deviceInfo = map[NativeEventType.deviceInfo];
     final connectedEvent = bluetoothState == BluetoothState.connected;
+    if (bluetoothState != null) _linkEvents++;
     final shouldSyncAfterConnection = connectedEvent && !_isConnected;
     final measureStateInfo =
         map[NativeEventType.deviceHealthDataMeasureStateChange];
@@ -975,25 +1182,33 @@ class RingController extends ChangeNotifier {
     final ecgUpdate = _EcgEventUpdate.fromMap(map);
     var shouldStopEcgAfterEvent = false;
     var shouldReadEcgAfterEvent = false;
-    // Item 144 (2): a zero or implausible value never ends a measurement. With
-    // a known type, only a plausible reading of that type does (or the ring's
-    // own completed/failed state below, or the timeout).
-    final measuringType = _activeMeasureType;
-    final hasMeasurementValue = _activeMeasurementLabel != null &&
-        !ecgIsActive &&
-        (measuringType != null
-            ? capturedReadingFrom(map, measuringType) != null
-            : containsLiveMeasurementValue(map));
-    final shouldFinishMeasurement = !ecgIsActive &&
-        ((measureState != null && measureState != 3) || hasMeasurementValue);
+    final isSvara = _repo.activeKind == RingKind.svara;
+    final measuringType = _isMeasuring ? _activeMeasureType : null;
+    final endsAReading = measureState != null && measureState != 3;
+    final stoppingType = _stoppingType;
+    final wasStoppedHere = endsAReading &&
+        stoppingType != null &&
+        (measureType ?? stoppingType.index) == stoppingType.index;
+    if (wasStoppedHere && !_stopReported!.isCompleted) _stopReported!.complete();
+    // Item 151 (1): the first value is an estimate, on either ring. A reading
+    // is over when the ring says so, or at the time limit. The ring can also
+    // finish one it took by itself meanwhile.
+    final shouldFinishMeasurement = endsAReading &&
+        !wasStoppedHere &&
+        measuringType != null &&
+        (measureType ?? measuringType.index) == measuringType.index;
+    // Item 144 (2): a zero or implausible value is no reading.
+    final sentReading =
+        measuringType == null ? null : capturedReadingFrom(map, measuringType);
+    final isRunning = measureState == 3 && measureType == measuringType?.index;
     final measurementMessage = ecgIsActive
         ? deviceEndedEcg
               ? 'ECG ended by ring'
               : ecgUpdate.statusText
-        : measureState == null
-        ? hasMeasurementValue
-              ? '${_activeMeasurementLabel!} updated from ring'
-              : null
+        : sentReading != null
+        ? 'First value received. Keep still while it settles.'
+        : measureState == null || wasStoppedHere
+        ? null
         : 'Measurement ${measurementStateLabel(measureState)}'
               '${measureType == null ? '' : ' for ${measureTypeIndexLabel(measureType)}'}';
 
@@ -1002,30 +1217,43 @@ class RingController extends ChangeNotifier {
       if (_eventLog.length > 30) {
         _eventLog.removeLast();
       }
-      _vitals = _vitals.mergeLiveEvent(map);
-      final measuring = _activeMeasureType;
-      if (measuring != null) {
+      if (!_ringOnHold) {
+        _lastStepTotal = _stepTotalFrom(map) ?? _lastStepTotal;
+        _vitals = _vitals.mergeLiveEvent(
+          isSvara
+              ? (Map.of(map)..remove(NativeEventType.deviceRealStep))
+              : map,
+        );
+        _lastHeartRate =
+            liveHeartRateFrom(map, DateTime.now()) ?? _lastHeartRate;
+      }
+      if (isSvara) {
+        _keepSteps(map);
+        _keepWhatWasSent(map, ended: endsAReading);
+      }
+      if (measuringType != null) {
         // Item 133 (5): the ring's raw reply, once per measurement, to
         // tell "the ring sent nothing" from "the app did not read it".
         if (!_measureReplyLogged && map.isNotEmpty) {
           _measureReplyLogged = true;
-          debugPrint('[Measure] raw reply for ${measuring.name}: $map');
+          debugPrint('[Measure] raw reply for ${measuringType.name}: $map');
         }
-        final reading = capturedReadingFrom(map, measuring);
-        if (reading != null) {
+        if (sentReading != null) {
+          if (!_measureCaptured &&
+              !isSvara &&
+              measuringType ==
+                  DeviceAppControlMeasureHealthDataType.bodyTemperature) {
+            _endReadingAfter(_temperatureSettles, measuringType);
+          }
           _measureCaptured = true;
-          _measuredReading = reading;
+          _measuredReading = sentReading;
         }
+        if (sentReading != null || isRunning) _markReadingStarted();
       }
       if (measurementMessage != null) {
         _testStatus = measurementMessage;
       }
-      if (shouldFinishMeasurement) {
-        _measurementTimeout?.cancel();
-        _isMeasuring = false;
-        _activeMeasurementLabel = null;
-        _recordMeasurementOutcome();
-      }
+      if (shouldFinishMeasurement) _endReading(completed: measureState == 1);
       if (ecgIsActive) {
         _mergeEcgUpdate(ecgUpdate);
         if (_ecgStartedAt != null && ecgUpdate.contactAttached == false) {
@@ -1051,17 +1279,6 @@ class RingController extends ChangeNotifier {
     });
     _publishMeasurementSnapshot();
     _maybeSignalStepFromState();
-    // Single-test contact hint: the reading finished but no plausible value came
-    // through (loose contact). Don't leave the user with a scary blank/zero.
-    if (shouldFinishMeasurement &&
-        !ecgIsActive &&
-        !allVitalsRunning &&
-        _activeMeasureType != null &&
-        !_measureCaptured) {
-      _set(() => _testStatus =
-          "Couldn't get a reading. Keep the ring snug and try again.");
-      _publishMeasurementSnapshot();
-    }
     if (sessionEventSink != null && map.isNotEmpty) {
       sessionEventSink!(map);
     }
@@ -1069,14 +1286,27 @@ class RingController extends ChangeNotifier {
       unawaited(_repo.stopEcg());
     }
     if (connectedEvent && deviceInfo != null) {
-      unawaited(savePairedRingFromDevice(deviceInfo));
+      unawaited(_saveRingFromEvent(deviceInfo));
     }
     if (shouldReadEcgAfterEvent) {
       unawaited(_readEcgResultAfterCompletion());
     }
-    if (shouldSyncAfterConnection || shouldFinishMeasurement && !ecgIsActive) {
+    if (shouldSyncAfterConnection) {
       unawaited(_syncDeviceData());
+    } else if (shouldFinishMeasurement ||
+        // A PRANA that finished one by itself has saved it.
+        endsAReading && !wasStoppedHere && !isSvara && !ecgIsActive) {
+      // A check of all vitals syncs once, at its end.
+      if (!allVitalsRunning) unawaited(_syncForReading());
     }
+  }
+
+  /// The day's running total in a SVARA event.
+  StepTotal? _stepTotalFrom(Map<dynamic, dynamic> event) {
+    final at = readingTakenAt(event);
+    final steps =
+        readInt(event[NativeEventType.deviceRealStep], const ['step']);
+    return at == null || steps == null ? null : (at: at, steps: steps);
   }
 
   /// Resets the reconnect backoff so the next drop retries promptly. Called
@@ -1148,7 +1378,7 @@ class RingController extends ChangeNotifier {
       // something the moment it is tapped.
       if (force) {
         _isUserReconnecting = true;
-        _status = 'Checking paired PRANA ring';
+        _status = 'Checking paired ${pairedRing.kind.ringName}';
       }
     });
 
@@ -1160,16 +1390,23 @@ class RingController extends ChangeNotifier {
       // Bug 18 (2): a direct BLE connect by address is allowed in the
       // background, where Android throttles scanning. Try it before paying
       // for a six-second scan.
-      try {
-        if (await connect(pairedRing.toDeviceMap())) {
-          _resetReconnectBackoff();
-          return true;
-        }
-      } on Object catch (error) {
-        debugPrint('Direct reconnect by address failed: $error');
+      if (await _reconnectDirectly(pairedRing)) {
+        _resetReconnectBackoff();
+        return true;
       }
       if (_disposed) return false;
       if (_isConnected) return true;
+      // SVARA's own SDK has already looked for it.
+      if (pairedRing.kind == RingKind.svara) {
+        _reconnectFailedThisLaunch = true;
+        // Its search can take longer than the wait before the next one.
+        _lastReconnectAttempt = DateTime.now();
+        _growReconnectBackoff();
+        if (force) {
+          _set(() => _status = '${pairedRing.kind.ringName} not found');
+        }
+        return false;
+      }
       final scanAccess = await _repo.ensureScanAccess();
       if (!scanAccess.granted) {
         if (_disposed) return false;
@@ -1183,7 +1420,10 @@ class RingController extends ChangeNotifier {
         if (_disposed) return false;
         _reconnectFailedThisLaunch = true;
         _growReconnectBackoff();
-        if (force) _set(() => _status = 'Paired PRANA ring not found by scan');
+        if (force) {
+          _set(() => _status =
+              'Paired ${pairedRing.kind.ringName} not found by scan');
+        }
         return false;
       }
       final connected = await connect(matchingDevice);
@@ -1240,6 +1480,39 @@ class RingController extends ChangeNotifier {
     return true;
   }
 
+  /// Connects to the paired ring by its address, with no scan.
+  ///
+  /// Says nothing until it has worked: passive retries come round all day, and
+  /// must not show a ring that is out of reach as one being connected to.
+  Future<bool> _reconnectDirectly(SavedPranaRing ring) async {
+    if (!await _repo.reconnect(ring) || _disposed) return false;
+    // Unpaired while it was being looked for.
+    if (_pairedRing == null) {
+      await _repo.disconnect();
+      return false;
+    }
+    // Without what may have changed since it was saved.
+    final device = ring.toDeviceMap()
+      ..remove('batteryPower')
+      ..remove('batteryStatus')
+      ..remove('firmwareVersion');
+    _set(() {
+      _selectedDevice = device;
+      _isConnected = true;
+      _status = 'Connected to ${deviceLabel(device)}';
+      _lastConnectionConfirmedAt = DateTime.now();
+      _reconnectFailedThisLaunch = false;
+    });
+    await savePairedRingFromDevice(device);
+    if (_disposed) return false;
+    if (_ringOnHold) {
+      await releaseHeldRing();
+      return false;
+    }
+    await _syncDeviceData();
+    return true;
+  }
+
   Future<bool> connect(dynamic device) async {
     if (_isConnecting) return false;
     _set(() {
@@ -1262,6 +1535,11 @@ class RingController extends ChangeNotifier {
       });
       if (connected) {
         await savePairedRingFromDevice(device);
+        if (_disposed) return false;
+        if (_ringOnHold) {
+          await releaseHeldRing();
+          return false;
+        }
         await _syncDeviceData();
       }
       return connected;
@@ -1282,17 +1560,152 @@ class RingController extends ChangeNotifier {
   /// had finished — saw no ring, and skipped setup.
   Future<void> handleScannerDetectedConnection(dynamic device) async {
     if (_disposed) return;
-    final shouldSync = !_isConnected;
+    final shouldSync = !_isConnected || _ringOnHold;
     _set(() {
       _selectedDevice = device;
       _isConnected = true;
       _status = 'Connected to ${deviceLabel(device)}';
       _lastConnectionConfirmedAt = DateTime.now();
     });
-    if (shouldSync) {
+    // Saved before it is synced: saving is where a different ring is noticed
+    // and the last one's readings are cleared.
+    await savePairedRingFromDevice(device);
+    if (shouldSync && !_ringOnHold) {
       unawaited(_syncDeviceData());
     }
+  }
+
+  /// What pairing [device] would do to the readings on this phone.
+  Future<RingPairingCheck> checkRing(dynamic device) async {
+    final keeper = _keeper;
+    if (keeper == null) {
+      return (match: RingMatch.same, hasData: false, ecgs: 0, voiceNotes: 0);
+    }
+    return keeper.check(SavedPranaRing.fromDevice(device), paired: _pairedRing);
+  }
+
+  /// The person says [device] is the ring these readings came from.
+  void confirmSameRing(dynamic device) =>
+      _keeper?.confirmSame(SavedPranaRing.fromDevice(device));
+
+  /// The person has been warned, and wants [device] in the last ring's place.
+  /// Nothing is cleared until it connects.
+  void confirmRingSwitch(dynamic device) =>
+      _keeper?.confirmSwitch(SavedPranaRing.fromDevice(device));
+
+  /// Lets go of a ring the person did not agree to.
+  Future<void> releaseHeldRing() async {
+    _keeper?.forgetAnswer();
+    if (!_ringOnHold) return;
+    await _repo.disconnect();
+    // Or the next scan would look for this ring's kind only.
+    if (_pairedRing == null) await _repo.forget();
+    if (_disposed) return;
+    _set(() {
+      _ringOnHold = false;
+      _isConnected = false;
+      _selectedDevice = _pairedRing?.toDeviceMap();
+      _lastConnectionConfirmedAt = null;
+      _status = 'Not paired: this is a different ring';
+    });
+  }
+
+  Future<void> _saveRingFromEvent(dynamic device) async {
+    // A SVARA only ever connects because it was asked to, and is saved once
+    // the SDK says that worked.
+    if (ringKindOf(device) == RingKind.svara && _pairedRing == null) return;
     await savePairedRingFromDevice(device);
+    // With a ring paired, no screen is asking about another one.
+    if (_ringOnHold && _pairedRing != null) await releaseHeldRing();
+  }
+
+  /// Whether [device] may be saved and synced. Clears the last ring's
+  /// readings first when it takes that ring's place.
+  Future<bool> _admitRing(dynamic device) {
+    final keeper = _keeper;
+    if (keeper == null) return Future.value(true);
+    final result = _admission.then((_) async {
+      // Held until the answer is known, so nothing syncs while clearing.
+      final ring = SavedPranaRing.fromDevice(device);
+      final RingAdmission admission;
+      try {
+        final (:match, hasData: _, ecgs: _, voiceNotes: _) =
+            await keeper.check(ring, paired: _pairedRing);
+        if (match != RingMatch.same) _ringOnHold = true;
+        admission = await keeper.admit(
+          ring,
+          paired: _pairedRing,
+          connectedMac: _repo.connectedRingMac,
+        );
+      } on Object {
+        _ringOnHold = true;
+        rethrow;
+      }
+      if (_disposed) return false;
+      _set(() {
+        _ringOnHold = admission == RingAdmission.held;
+        if (admission == RingAdmission.switched) {
+          _pairedRing = ring;
+        }
+      });
+      return admission != RingAdmission.held;
+    });
+    _admission = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
+
+  /// Whether what the connected ring sends may be stored here.
+  Future<bool> _mayStoreReadings() async {
+    final keeper = _keeper;
+    if (keeper == null) return true;
+    await _admission;
+    if (_ringOnHold) return false;
+    if (_pairedRing != null) return true;
+    // Connected, and not yet known which ring it is. Fine on a phone no ring
+    // has recorded on; otherwise it waits to be admitted.
+    if (await keeper.owner() == null) return true;
+    if (!_disposed && _pairedRing == null) _set(() => _ringOnHold = true);
+    return false;
+  }
+
+  /// Empties everything the last ring recorded from memory, its alerts and
+  /// the home screen widget. What is stored has been cleared by then.
+  Future<void> _forgetRecordedData() async {
+    _dataEpoch++;
+    await VitalsNotificationService.instance.cancelRingAlerts();
+    await _historyLogger.clear();
+    _capturedReadings.clear();
+    _capturedReadingsLoaded = true;
+    _onboardedRingIds = <String>{};
+    _ringOnboardingCompleted = false;
+    if (_disposed) return;
+    onRecordedDataCleared?.call();
+    _set(() {
+      _isSyncing = false;
+      _basicInfo = null;
+      _features = null;
+      _history = RingHistory.empty();
+      _historyHydratedFromCache = false;
+      _cachedHistorySyncedAt = null;
+      _historyLogStatus = HistoryLogStatus.empty();
+      _vitals = RingVitals.empty();
+      _lastHeartRate = null;
+      _lastStepTotal = null;
+      _lastMeasurement = null;
+      _measuredReading = null;
+      _ecgResult = null;
+      _ecgRawSamples.clear();
+      _ecgFilteredSamples.clear();
+      _batteryReadAt = null;
+      _eventLog.clear();
+      _healthMonitoring = const HealthMonitoringSettings(
+        enabled: true,
+        intervalMinutes: kHealthMonitoringDefaultInterval,
+        ringAcknowledged: false,
+      );
+    });
+    _publishMeasurementSnapshot();
+    await _pushWidgetState();
   }
 
   Future<void> disconnect() async {
@@ -1313,13 +1726,21 @@ class RingController extends ChangeNotifier {
     DeviceBasicSnapshot? basicInfo,
     RingVitals? vitals,
   }) async {
+    if (!await _admitRing(device) || _disposed) return;
     final next = SavedPranaRing.fromDevice(
       device,
       basicInfo: basicInfo ?? _basicInfo,
       vitals: vitals ?? _vitals,
       previous: _pairedRing,
+      // A PRANA's record stays as it was.
+      tracksBody:
+          ringKind == RingKind.svara ? _features?.tracksBody : null,
+      takesReadings:
+          ringKind == RingKind.svara ? _features?.takesReadings : null,
+      hasMic: _reportedMic,
     );
     await PranaRingStore.save(next);
+    await _repo.adopt(next);
     if (_disposed) return;
     // Bug 49 (3): record the raw SDK device type once per change, so the next
     // model's value is on the record before it ships. Diagnostics shows the
@@ -1334,20 +1755,29 @@ class RingController extends ChangeNotifier {
     });
   }
 
-  Future<bool> unpairCurrentRing() async {
-    _set(() => _status = 'Unpairing PRANA ring');
-    final ok = await _repo.unpair();
-    if (_disposed) return false;
-
-    if (ok) {
-      await _clearAllLocalRingData();
-      if (_disposed) return false;
-      _applyUnpairedRingState(status: 'PRANA ring unpaired');
-      return true;
+  Future<RingUnpairResult> unpairCurrentRing() async {
+    final ringName = ringKind.ringName;
+    _set(() => _status = 'Unpairing $ringName');
+    final result = await _repo.unpair();
+    if (_disposed || !result.unpaired) {
+      if (!_disposed) _set(() => _status = 'Unpair failed');
+      return const RingUnpairResult(unpaired: false);
     }
+    await _finishUnpairing(ringName);
+    return result;
+  }
 
-    _set(() => _status = 'Unpair failed');
-    return false;
+  /// Unpairs a ring that is lost, or will not answer.
+  Future<void> removeCurrentRing() async {
+    final ringName = ringKind.ringName;
+    await _repo.forget();
+    if (!_disposed) await _finishUnpairing(ringName);
+  }
+
+  Future<void> _finishUnpairing(String ringName) async {
+    await _clearAllLocalRingData();
+    if (_disposed) return;
+    _applyUnpairedRingState(status: '$ringName unpaired');
   }
 
   Future<RingResetResult> resetPranaRingToFactory() async {
@@ -1376,9 +1806,10 @@ class RingController extends ChangeNotifier {
       );
     }
 
+    final ringName = ringKind.ringName;
     final useFactoryReset = supportsFactoryReset;
     _set(() => _status = useFactoryReset
-        ? 'Factory-resetting PRANA ring…'
+        ? 'Factory-resetting $ringName…'
         : 'Erasing ring health data…');
 
     final ringOk = useFactoryReset
@@ -1400,16 +1831,20 @@ class RingController extends ChangeNotifier {
       );
     }
 
-    await _repo.unpair();
+    // A ring that has just been reset may not answer this.
+    final unpaired = await _repo.unpair();
+    if (!unpaired.unpaired) await _repo.forget();
     await _clearAllLocalRingData();
     if (_disposed) {
       return const RingResetResult(success: false, message: 'Reset cancelled.');
     }
 
-    _applyUnpairedRingState(status: 'PRANA ring reset — pair again from You');
-    return const RingResetResult(
+    _applyUnpairedRingState(status: '$ringName reset — pair again from You');
+    return RingResetResult(
       success: true,
-      message: 'Ring and local vitals cleared. Pair again from You when ready.',
+      message: unpaired.manualStepNeeded
+          ? 'Ring and local vitals cleared. $kForgetInBluetoothSettings'
+          : 'Ring and local vitals cleared. Pair again from You when ready.',
     );
   }
 
@@ -1432,6 +1867,7 @@ class RingController extends ChangeNotifier {
       _historyHydratedFromCache = false;
       _cachedHistorySyncedAt = null;
       _historyLogStatus = HistoryLogStatus.empty();
+      _isSyncing = false;
       _isConnected = false;
       _isConnecting = false;
       _isAutoReconnecting = false;
@@ -1444,6 +1880,10 @@ class RingController extends ChangeNotifier {
   }
 
   Future<void> _clearAllLocalRingData() async {
+    // Who recorded what is still here stays known: that is how the same ring
+    // is recognised when it comes back, with its ECGs kept.
+    await _keeper?.owner();
+    _dataEpoch++;
     await PranaRingStore.clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_healthMonitoringEnabledKey);
@@ -1485,6 +1925,9 @@ class RingController extends ChangeNotifier {
       _syncDeviceData(includeSleep: true);
 
   String? _resolveCacheDeviceId() {
+    // A SVARA has no device number: it reports 0, as every SVARA does.
+    final paired = _pairedRing;
+    if (paired?.kind == RingKind.svara) return paired!.identityKey;
     final basicId = _basicInfo?.deviceId;
     if (basicId != null && basicId != '-') return basicId;
     final pairedId = _pairedRing?.deviceId;
@@ -1507,7 +1950,10 @@ class RingController extends ChangeNotifier {
     final snapshot = deviceId == null
         ? await cache.loadLatest()
         : await cache.loadForDevice(deviceId);
-    if (snapshot == null || snapshot.history.totalRecords == 0 || _disposed) {
+    if (snapshot == null || _disposed) return;
+    if (snapshot.history.totalRecords == 0) {
+      // A ring that records nothing has still been synced.
+      if (!tracksBody) _set(() => _cachedHistorySyncedAt = snapshot.syncedAt);
       return;
     }
 
@@ -1529,7 +1975,13 @@ class RingController extends ChangeNotifier {
     _publishMeasurementSnapshot();
   }
 
-  Future<void> _persistHistoryToCache(RingSyncResult result) async {
+  Future<void> _persistHistoryToCache(RingSyncResult result) =>
+      _saveHistory(vitals: result.vitals, basicInfo: result.basicInfo);
+
+  Future<void> _saveHistory({
+    RingVitals? vitals,
+    DeviceBasicSnapshot? basicInfo,
+  }) async {
     final cache = _historyCache;
     final deviceId = _resolveCacheDeviceId();
     if (cache == null || deviceId == null) return;
@@ -1545,8 +1997,8 @@ class RingController extends ChangeNotifier {
         // still keeps was gone for good. _history is the one that kept
         // them, and it is already sanitised where it is assigned.
         history: _history,
-        vitals: result.vitals.merge(_vitals),
-        basicInfo: result.basicInfo,
+        vitals: vitals?.merge(_vitals) ?? _vitals,
+        basicInfo: basicInfo ?? _basicInfo,
       );
     } on Object catch (error) {
       debugPrint('RING_HISTORY_CACHE save failed: $error');
@@ -1555,12 +2007,21 @@ class RingController extends ChangeNotifier {
 
   Future<RingSyncFeedback?> _syncDeviceData({bool? includeSleep}) async {
     if (!_isReady || !_isConnected || _isSyncing) return null;
+    if (!await _mayStoreReadings()) return null;
+    if (_disposed || !_isConnected || _isSyncing) return null;
+    final isSvara = _repo.activeKind == RingKind.svara;
+    // Its records can be another person's until it is known when it was
+    // paired here.
+    if (isSvara && _pairedRing == null) return null;
+    final epoch = _dataEpoch;
     _lastPeriodicSync = DateTime.now();
     // Bug 19: a sleep-data request mid-night closes the ring's open sleep
     // record, so the night ends at the sync. Overnight syncs therefore ask
     // for everything except sleep; the night is fetched on the first sync
     // after wake. An explicit sync (the user tapping Sync now) always asks.
+    // A SVARA hands over everything in one read, which leaves the night open.
     final fetchSleep = includeSleep ??
+        isSvara ||
         !isLikelyAsleep(DateTime.now(), _history.sleepNights);
     final retainedSleep = _history.sleep;
     final wantsTonight = !hasTonightSleep &&
@@ -1573,19 +2034,29 @@ class RingController extends ChangeNotifier {
         _tonightSleepGaveUpAt = null;
       }
       _isSyncing = true;
+      _syncDone = Completer<void>();
       _status = _historyHydratedFromCache
           ? 'Updating ring data…'
           : 'Updating your health data…';
     });
 
+    final done = _syncDone!;
     RingSyncFeedback? feedback;
     try {
-      final result = await _repo.sync(includeSleep: fetchSleep).timeout(
-        const Duration(seconds: 90),
+      final limit = Duration(seconds: isSvara ? 180 : 90);
+      final pulled = await _repo.sync(includeSleep: fetchSleep).timeout(
+        limit,
         onTimeout: () {
-          throw TimeoutException('Ring sync timed out after 90 seconds.');
+          throw TimeoutException(
+              'Ring sync timed out after ${limit.inSeconds} seconds.');
         },
       );
+      if (epoch != _dataEpoch) return null;
+      _failedSvaraSyncs = 0;
+      final (:result, :history) = isSvara
+          ? await _withStoredDays(pulled)
+          : (result: pulled, history: pulled.history);
+      if (epoch != _dataEpoch) return null;
       HistoryLogStatus? logStatus;
       Object? logError;
       try {
@@ -1599,11 +2070,12 @@ class RingController extends ChangeNotifier {
         logError = error;
       }
       final mergedVitals = result.vitals.merge(_vitals);
-      if (_disposed) return null;
+      if (_disposed || epoch != _dataEpoch) return null;
       feedback = RingSyncFeedback(
         success: true,
         recordCount: result.history.totalRecords,
         logSaved: logError == null,
+        keepsHistory: tracksBody,
       );
       if ((result.basicInfo?.batteryPower ?? 0) > 0) _markBatteryRead();
       _set(() {
@@ -1612,10 +2084,9 @@ class RingController extends ChangeNotifier {
         _features = result.features;
         // An overnight sync did not ask for sleep, so the nights already
         // known are kept rather than blanked by an empty list.
-        _history = (fetchSleep
-                ? result.history
-                : result.history.withSleep(retainedSleep))
+        _history = (fetchSleep ? history : history.withSleep(retainedSleep))
             .sanitized();
+        _takeSavedReadings();
         _historyHydratedFromCache = false;
         _cachedHistorySyncedAt = DateTime.now();
         if (logStatus != null) {
@@ -1635,10 +2106,11 @@ class RingController extends ChangeNotifier {
       if (!liveChecksRunHere) {
         unawaited(
           VitalsNotificationService.instance
-              .scheduleStaleRingAlert(DateTime.now()),
+              .scheduleStaleRingAlert(DateTime.now(), tracksBody: tracksBody),
         );
       }
       unawaited(_persistHistoryToCache(result));
+      if (isSvara) unawaited(_readSteps());
       final deviceForStore = _selectedDevice ?? _pairedRing?.toDeviceMap();
       if (deviceForStore != null) {
         unawaited(
@@ -1652,7 +2124,8 @@ class RingController extends ChangeNotifier {
       _publishMeasurementSnapshot();
       unawaited(_pushWidgetState());
     } on Object catch (error) {
-      if (_disposed) return null;
+      if (_disposed || epoch != _dataEpoch) return null;
+      if (isSvara) _failedSvaraSyncs++;
       feedback = RingSyncFeedback(
         success: false,
         recordCount: 0,
@@ -1670,11 +2143,91 @@ class RingController extends ChangeNotifier {
       _evaluateTonightSleep();
       _publishMeasurementSnapshot();
     } finally {
-      if (!_disposed) {
+      // Not after a clear: the sync running by then is another ring's.
+      if (!_disposed && epoch == _dataEpoch) {
         _set(() => _isSyncing = false);
       }
+      done.complete();
     }
     return feedback;
+  }
+
+  /// Completes when the sync that is running, or ran last, is over.
+  Completer<void>? _syncDone;
+
+  /// The sync after a reading. One that is running may have asked the ring
+  /// before it saved the reading, so this one comes after it.
+  Future<void> _syncForReading() async {
+    if (_isSyncing) await _syncDone?.future;
+    if (_disposed || _isMeasuring) return; // The next reading ends in a sync.
+    await _syncDeviceData();
+  }
+
+  /// Item 151 (2): what the ring saved for a reading takes the place of what
+  /// it sent meanwhile, so the card, "Latest" and the newest row agree.
+  void _takeSavedReadings() {
+    final recent = DateTime.now().subtract(const Duration(hours: 1));
+    var changed = false;
+    for (var i = 0; i < _capturedReadings.length; i++) {
+      final reading = _capturedReadings[i];
+      if (reading.from == null || reading.at.isBefore(recent)) continue;
+      final saved = savedReading(
+        _history,
+        reading.kind,
+        from: reading.from,
+        at: reading.at,
+        until: reading.until,
+      );
+      if (saved == null || saved.text == reading.text && saved.at == reading.at) {
+        continue;
+      }
+      _capturedReadings[i] = saved;
+      changed = true;
+    }
+    if (changed) unawaited(_saveCapturedReadings());
+
+    final outcome = _lastMeasurement;
+    final kind = outcome == null ? null : metricMeasuredBy(outcome.type);
+    // The ring can finish well without having sent a value on the way.
+    if (outcome == null || kind == null) return;
+    if (!outcome.captured && !outcome.completed) return;
+    final saved = savedReading(
+      _history,
+      kind,
+      from: outcome.from,
+      at: outcome.at,
+      until: outcome.until,
+    );
+    if (saved == null) return;
+    _lastMeasurement = MeasurementOutcome(
+      type: outcome.type,
+      captured: true,
+      completed: outcome.completed,
+      from: outcome.from,
+      until: outcome.until,
+      at: saved.at,
+      value: saved.text,
+    );
+  }
+
+  /// A SVARA's sync: its own records only, added to the days already here.
+  Future<({RingSyncResult result, RingHistory history})> _withStoredDays(
+    RingSyncResult pulled,
+  ) async {
+    final since = await _keeper?.recordsFrom() ??
+        DateTime.fromMillisecondsSinceEpoch(0);
+    final now = DateTime.now();
+    final read = svaraRecordsFrom(pulled.history, since: since, now: now);
+    final history = mergeSvaraHistory(stored: _history, read: read, now: now);
+    return (
+      result: RingSyncResult(
+        basicInfo: pulled.basicInfo,
+        features: pulled.features,
+        history: read,
+        vitals: svaraVitals(history, pulled.basicInfo, now: now),
+      ),
+      history: history,
+    );
   }
 
   Future<void> refreshHistoryLogStatus() => _refreshHistoryLogStatus();
@@ -1774,29 +2327,6 @@ class RingController extends ChangeNotifier {
         _foregroundServiceAllowedKey, _foregroundServiceAllowed);
   }
 
-  /// Drops the replaced ring's readings from memory and from this
-  /// controller's caches, after the vault rows themselves have been deleted.
-  /// The new ring's own setup (name, monitoring) is not touched.
-  Future<void> forgetPreviousRingData() async {
-    await _historyCache?.clearAll();
-    await _historyLogger.clear();
-    // Setup done for a ring that is no longer here is no longer a reason to
-    // skip setup; only the ring now paired keeps its credit.
-    final keep = _pairedRing?.identityKey;
-    _onboardedRingIds = keep == null ? <String>{} : {keep};
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_onboardedRingIdsKey, _onboardedRingIds.toList());
-    if (_disposed) return;
-    _set(() {
-      _history = RingHistory.empty();
-      _historyHydratedFromCache = false;
-      _cachedHistorySyncedAt = null;
-      _historyLogStatus = HistoryLogStatus.empty();
-      _vitals = RingVitals.empty();
-    });
-    _publishMeasurementSnapshot();
-  }
-
   Future<void> completeRingOnboarding({
     required bool enableForegroundService,
   }) async {
@@ -1865,6 +2395,37 @@ class RingController extends ChangeNotifier {
     await prefs.setBool(_healthMonitoringAckKey, settings.ringAcknowledged);
   }
 
+  /// Turns on what the ring measures by itself, at the interval last chosen.
+  /// Null when this ring says it has nothing to measure on its own. A PRANA is
+  /// always asked, as it was when setup had a step for this.
+  Future<HealthMonitoringApplyResult?> startHealthMonitoring() async {
+    if (ringKind != RingKind.prana &&
+        _features != null &&
+        !supportsHealthMonitoring) {
+      return null;
+    }
+    Future<HealthMonitoringApplyResult> ask() => applyHealthMonitoring(
+      enabled: _healthMonitoring.enabled,
+      intervalMinutes: _healthMonitoring.intervalMinutes,
+    );
+    final ring = _pairedRing?.identity;
+    final first = await ask();
+    if (first.successful) return first;
+    // A PRANA lets go of the phone for some seconds after it is given a name,
+    // which is what setup did just before this. So once more when it is back.
+    for (var i = 0; i < _monitoringRetrySeconds; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (_disposed || _pairedRing?.identity != ring) return first;
+      if (_healthMonitoring.ringAcknowledged) return null;
+      if (_isConnected && !_isSyncing && !_healthMonitoringApplying) {
+        return ask();
+      }
+    }
+    return first;
+  }
+
+  static const _monitoringRetrySeconds = 90;
+
   Future<HealthMonitoringApplyResult> applyHealthMonitoring({
     required bool enabled,
     required int intervalMinutes,
@@ -1877,7 +2438,10 @@ class RingController extends ChangeNotifier {
       );
     }
 
-    final interval = clampHealthMonitoringInterval(intervalMinutes);
+    final interval = clampHealthMonitoringInterval(
+      intervalMinutes,
+      min: ringKind.monitoringMinMinutes,
+    );
     _set(() {
       _healthMonitoringApplying = true;
       _healthMonitoring = _healthMonitoring.copyWith(
@@ -1921,9 +2485,16 @@ class RingController extends ChangeNotifier {
         'id',
       ])?.toString();
     }
-    final clean = _cleanText(id);
-    if (clean == null || clean.isEmpty) return '????';
-    return clean.length > 4 ? clean.substring(clean.length - 4) : clean;
+    return ringAddressEnding(id) ?? '????';
+  }
+
+  /// The name to change, without the ending the ring adds by itself.
+  String get editableRingName {
+    final ring = _pairedRing;
+    if (ring == null) return ringKind.ringName;
+    return ring.kind.storesName
+        ? ringNameWithoutEnding(ring.displayName, ring.macAddress)
+        : ring.displayName;
   }
 
   Future<RingResetResult> deleteRingHealthData() async {
@@ -2001,6 +2572,10 @@ class RingController extends ChangeNotifier {
   /// disconnected ring let it walk straight past the step it had not done.
   /// The result is the answer now; nobody has to infer it.
   Future<RingNameUpdateResult> renameRing(String name) async {
+    final paired = _pairedRing;
+    if (paired != null && !paired.kind.storesName) {
+      return _renameInApp(paired, name);
+    }
     if (!_isConnected) {
       const message =
           'Your ring is not connected, so it cannot be renamed yet.';
@@ -2021,7 +2596,9 @@ class RingController extends ChangeNotifier {
       );
     }
     _set(() => _status = 'Updating ring name');
-    final result = await _repo.renameConnectedRing(name);
+    final result = await _repo.renameConnectedRing(
+      ringNameWithoutEnding(name.trim(), paired?.macAddress),
+    );
     if (_disposed) {
       return const RingNameUpdateResult(
         successful: false,
@@ -2038,20 +2615,149 @@ class RingController extends ChangeNotifier {
     return result;
   }
 
+  /// For a ring that cannot be given a name.
+  Future<RingNameUpdateResult> _renameInApp(
+    SavedPranaRing ring,
+    String name,
+  ) async {
+    final clean = normalizeRingName(name);
+    final error = validateRingName(name);
+    if (error != null || clean == null) {
+      return RingNameUpdateResult(
+        successful: false,
+        name: '',
+        message: error ?? 'Ring name is required',
+      );
+    }
+    final updated = ring.copyWith(name: clean);
+    await PranaRingStore.save(updated);
+    if (!_disposed) _set(() => _pairedRing = updated);
+    return RingNameUpdateResult(
+      successful: true,
+      name: clean,
+      message: 'Ring renamed to $clean',
+    );
+  }
+
   // ── Measurements & ECG ────────────────────────────────────────────────────
   Future<void> runMeasurement(MeasurementAction action) async {
+    if (_isMeasuring) return;
     if (_sessionActive) {
-      _set(() => _testStatus =
-          'A session is recording — finish it before a one-shot test.');
-      _publishMeasurementSnapshot();
+      _refuseReading(
+        'A session is recording — finish it before a one-shot test.',
+      );
       return;
     }
-    _activeMeasureType = action.type;
-    _measureCaptured = false;
+    final run = ++_readingRun;
+    bool isOver() => _disposed || run != _readingRun || !_isMeasuring;
+    _set(() {
+      _isMeasuring = true;
+      _activeMeasurementLabel = action.label;
+      _activeMeasureType = action.type;
+      _readingFrom = DateTime.now();
+      _readingStarted = false;
+      _readingNotice = null;
+      _measureCaptured = false;
+      _measuredReading = null;
+      _measureReplyLogged = false;
+      _testStatus = 'Starting ${action.labelInSentence}…';
+    });
+    _publishMeasurementSnapshot();
+    // Item 149 (1): before the command, whose answer may never come.
+    _measurementTimeout?.cancel();
+    _measurementTimeout = Timer(readingLimitFor(action.type), () {
+      if (!isOver()) _endReadingAtLimit(action.type);
+    });
+
+    var taken = false;
+    try {
+      await _ringStop;
+      if (isOver()) return;
+      taken = await _repo.measure(action.type, true).timeout(commandLimit);
+    } on Object catch (error) {
+      debugPrint('[Measure] could not start ${action.type.name}: $error');
+      // The ring may still start it, once it gets round to the command.
+      if (!isOver()) unawaited(_stopOnRing(action.type));
+    }
+    if (isOver()) return;
+    if (!taken) {
+      _measurementTimeout?.cancel();
+      _clearReading();
+      _refuseReading("Couldn't start a reading. Try again in a moment.");
+      return;
+    }
+    _set(() {
+      _markReadingStarted();
+      if (!hasFirstValue) _testStatus = 'Keep the ring on and still.';
+    });
+    _publishMeasurementSnapshot();
+  }
+
+  void _refuseReading(String why) {
+    _set(() => _testStatus = _readingNotice = why);
+    _publishMeasurementSnapshot();
+  }
+
+  /// Item 150 (2): only now does the last result make way.
+  void _markReadingStarted() {
+    if (_readingStarted) return;
+    _readingStarted = true;
+    _lastMeasurement = null;
+  }
+
+  void _clearReading() {
+    _isMeasuring = false;
+    _activeMeasurementLabel = null;
+    _activeMeasureType = null;
     _measuredReading = null;
-    _measureReplyLogged = false;
-    _set(() => _lastMeasurement = null);
-    await _beginMeasurement(action.label, () => _repo.measure(action.type, true));
+  }
+
+  /// Item 149 (3): stops the reading that is running, and the check of all
+  /// vitals it may be part of. What it had read so far is dropped.
+  Future<void> cancelReading() async {
+    if (!canCancelReading) return;
+    final type = _isMeasuring ? _activeMeasureType : null;
+    final wasCheck = allVitalsRunning;
+    final hasRead = wasCheck && _allVitalsDone > 0;
+    _readingRun++;
+    _set(() {
+      if (type != null) {
+        _measurementTimeout?.cancel();
+        _clearReading();
+        _testStatus = 'Reading cancelled.';
+      }
+      if (wasCheck) {
+        _allVitalsRun++;
+        _allVitalsPhase = AllVitalsPhase.idle;
+        _allVitalsCurrentLabel = null;
+        _allVitalsMessage = null;
+      }
+    });
+    _publishMeasurementSnapshot();
+    _maybeSignalStepFromState();
+    if (wasCheck) {
+      unawaited(VitalsNotificationService.instance.cancelProgress());
+    }
+    if (type != null) await _stopOnRing(type);
+    if (hasRead) await _syncForReading();
+  }
+
+  /// Stops [type] on the ring. The next reading waits for this: the ring takes
+  /// one at a time, and still says when this one is over.
+  Future<void> _stopOnRing(DeviceAppControlMeasureHealthDataType type) {
+    final reported = Completer<void>();
+    _stoppingType = type;
+    _stopReported = reported;
+    return _ringStop = () async {
+      try {
+        await _repo.measure(type, false).timeout(commandLimit);
+        await reported.future.timeout(const Duration(seconds: 2));
+      } on Object catch (error) {
+        debugPrint('[Measure] ${type.name} did not report its end: $error');
+      } finally {
+        if (identical(_stopReported, reported)) _stoppingType = null;
+      }
+    }();
   }
 
   // Item 133: what a measurement event carries is read by
@@ -2059,27 +2765,34 @@ class RingController extends ChangeNotifier {
   // ring sent rather than only whether it sent one. The old "do we already
   // hold a value" check, which let an hours-old reading pass as new, is gone.
 
-  /// Hands-off "Monitor all vitals": reconnect if needed, then run every
-  /// supported realtime measurement one after the other (ECG is intentionally
-  /// excluded — it needs deliberate finger contact), sync so the readings land
+  /// Hands-off "Monitor all vitals": reconnect if needed, then run the
+  /// readings of [checkVitalsActionsFor] one after the other, sync so the readings land
   /// on the phone, and report the result as a felt state of being. Designed so
   /// the user can tap once, set the phone aside, and get a notification.
   Future<void> runAllVitals() async {
     if (allVitalsRunning) return;
-    if (_sessionActive) {
+    final ecgIsActive = _activeMeasurementLabel == 'ECG';
+    if (_sessionActive || ecgIsActive) {
       _set(() {
         _allVitalsPhase = AllVitalsPhase.failed;
-        _allVitalsMessage =
-            'Finish your active session before a full check-in.';
+        _allVitalsMessage = ecgIsActive
+            ? 'Finish your ECG before a full check-in.'
+            : 'Finish your active session before a full check-in.';
       });
       return;
     }
+    // The check takes this reading too.
+    if (_isMeasuring) unawaited(cancelReading());
+    final run = ++_allVitalsRun;
+    bool isOver() => _disposed || run != _allVitalsRun;
 
     // Same as the reconnect above: "Check vitals" went straight to
     // "Connecting to your ring…" and retried against a radio that was off,
     // which is the other half of the report. Ask for the one thing that
     // would let it work.
-    if (await _repo.bluetoothState() == BluetoothState.off) {
+    final bluetoothState = await _repo.bluetoothState();
+    if (isOver()) return;
+    if (bluetoothState == BluetoothState.off) {
       _bluetoothIsOff = true;
       _set(() {
         _allVitalsPhase = AllVitalsPhase.failed;
@@ -2107,7 +2820,7 @@ class RingController extends ChangeNotifier {
     if (!_isConnected) {
       await reconnectSavedRing(force: true);
     }
-    if (_disposed) return;
+    if (isOver()) return;
     if (!_isConnected) {
       _failAllVitals(
         'Could not reach your ring. Make sure it is worn, charged, and nearby, '
@@ -2116,11 +2829,8 @@ class RingController extends ChangeNotifier {
       return;
     }
 
-    // 2) Supported realtime measurements only — skip ECG.
-    final feature = _features;
-    final actions = realtimeMeasurementActions
-        .where((a) => feature?.supportsAny(a.featureKeys) ?? false)
-        .toList();
+    // 2) Only what the ring can take. No ECG: it needs a finger on the ring.
+    final actions = checkVitalsActionsFor(_features, ringKind);
 
     if (actions.isEmpty) {
       // Nothing to measure on demand; still sync so Home refreshes.
@@ -2128,8 +2838,8 @@ class RingController extends ChangeNotifier {
         _allVitalsPhase = AllVitalsPhase.syncing;
         _allVitalsMessage = 'Syncing your latest data…';
       });
-      await _syncDeviceData();
-      _finishAllVitals();
+      await _syncForReading();
+      if (!isOver()) _finishAllVitals();
       return;
     }
 
@@ -2142,11 +2852,11 @@ class RingController extends ChangeNotifier {
     // 3) Run each measurement serially, retrying on loose contact so we never
     //    record a zero/garbage reading, and noting anything that won't settle.
     for (var i = 0; i < actions.length; i++) {
-      if (_disposed) return;
+      if (isOver()) return;
       final action = actions[i];
       var captured = false;
       for (var attempt = 0; attempt <= _kMaxVitalRetries; attempt++) {
-        if (_disposed) return;
+        if (isOver()) return;
         if (!_isConnected) {
           _failAllVitals(
             'Your ring disconnected partway through. Try again once it settles.',
@@ -2157,15 +2867,15 @@ class RingController extends ChangeNotifier {
           _allVitalsDone = i;
           _allVitalsCurrentLabel = action.label;
           _allVitalsMessage = attempt == 0
-              ? 'Reading ${action.label.toLowerCase()}…'
-              : 'Retrying ${action.label.toLowerCase()} — keep the ring snug…';
+              ? 'Reading ${action.labelInSentence}…'
+              : 'Retrying ${action.labelInSentence} — keep the ring snug…';
         });
         unawaited(
           VitalsNotificationService.instance
               .showProgress(done: i, total: actions.length),
         );
         await _runMeasurementAndWait(action);
-        // Captured a fresh reading, or we already hold a good value for it.
+        if (isOver()) return;
         // Item 133: only a value the ring sent during this attempt. An
         // older value already held used to pass, so a ring that sent
         // nothing was reported as read.
@@ -2177,7 +2887,7 @@ class RingController extends ChangeNotifier {
       if (!captured) _allVitalsRetakes.add(action.label);
     }
 
-    if (_disposed) return;
+    if (isOver()) return;
 
     // 4) Persist everything and refresh Home / widgets.
     _set(() {
@@ -2190,8 +2900,8 @@ class RingController extends ChangeNotifier {
       VitalsNotificationService.instance
           .showProgress(done: actions.length, total: actions.length),
     );
-    await _syncDeviceData();
-    _finishAllVitals();
+    await _syncForReading();
+    if (!isOver()) _finishAllVitals();
   }
 
   /// Starts [action] and awaits the ring reporting completion (or a backstop
@@ -2209,7 +2919,8 @@ class RingController extends ChangeNotifier {
       return;
     }
     try {
-      await completer.future.timeout(const Duration(seconds: 75));
+      await completer.future
+          .timeout(readingLimitFor(action.type) + commandLimit);
     } on TimeoutException {
       // Keep whatever we captured and move to the next reading.
     } finally {
@@ -2241,8 +2952,12 @@ class RingController extends ChangeNotifier {
   }
 
   void _finishAllVitals() {
-    final state = currentWellnessState();
     final retakes = List<String>.of(_allVitalsRetakes);
+    // With no day and night to speak of, a check that read nothing has
+    // nothing to say, whatever an earlier one found.
+    final state = !tracksBody && retakes.length >= _allVitalsTotal
+        ? WellnessState.empty()
+        : currentWellnessState();
     final retakeNote = retakes.isEmpty
         ? null
         : '${_joinLabels(retakes)} needed a retake — keep the ring snug.';
@@ -2251,7 +2966,7 @@ class RingController extends ChangeNotifier {
       _allVitalsCurrentLabel = null;
       _allVitalsFinishedAt = DateTime.now();
       _allVitalsMessage = state.hasData
-          ? "You're feeling ${state.title.toLowerCase()}."
+          ? '${tracksBody ? "You're feeling ${state.title.toLowerCase()}." : wellnessResultSentence(state)}'
               '${retakeNote == null ? '' : ' $retakeNote'}'
           : retakeNote ??
               'No clean readings came through. Make sure the ring is snug and '
@@ -2274,7 +2989,17 @@ class RingController extends ChangeNotifier {
   Future<void> _pushWidgetState() async {
     try {
       await HomeWidgetService.instance.pushState(
-        state: currentWellnessState(),
+        state: takesReadings
+            ? currentWellnessState()
+            : WellnessState(
+                title: canHoldToTalk ? 'Hold to talk' : 'Ready when you are',
+                summary: canHoldToTalk
+                    ? 'Hold your ring and speak.'
+                    : 'Open Vyana to pick a practice.',
+                tone: WellnessTone.unknown,
+                signals: const [],
+                hasData: false,
+              ),
         connected: _isConnected,
         updatedAt: _vitals.updatedAt ?? DateTime.now(),
         biomarkers: _widgetBiomarkers(),
@@ -2512,55 +3237,6 @@ class RingController extends ChangeNotifier {
     }
   }
 
-  Future<void> _beginMeasurement(
-    String label,
-    Future<String> Function() command, {
-    Duration timeout = const Duration(seconds: 60),
-  }) async {
-    if (_isMeasuring) return;
-    _measurementTimeout?.cancel();
-    _set(() {
-      _isMeasuring = true;
-      _activeMeasurementLabel = label;
-      _testStatus = 'Starting $label';
-    });
-    _publishMeasurementSnapshot();
-
-    try {
-      final message = await command();
-      if (_disposed) return;
-      final waitingForRing = !message.toLowerCase().contains('failed') &&
-          !message.toLowerCase().contains('does not support');
-      _set(() {
-        _testStatus = waitingForRing
-            ? '$message. Waiting for ring result...'
-            : message;
-        if (!waitingForRing) {
-          _isMeasuring = false;
-          _activeMeasurementLabel = null;
-        }
-      });
-      _publishMeasurementSnapshot();
-      if (waitingForRing) {
-        _measurementTimeout = Timer(timeout, () {
-          if (_disposed || !_isMeasuring) return;
-          _completeMeasurement(
-            '$label did not report completion within ${timeout.inSeconds}s',
-            sync: true,
-          );
-        });
-      }
-    } on Object catch (error) {
-      if (_disposed) return;
-      _set(() {
-        _isMeasuring = false;
-        _activeMeasurementLabel = null;
-        _testStatus = '$label failed: $error';
-      });
-      _publishMeasurementSnapshot();
-    }
-  }
-
   /// Captures whether the finished measurement produced a value, and which,
   /// so the UI can distinguish a clean reading from a failed one — the two
   /// used to look identical (bug 15).
@@ -2568,36 +3244,118 @@ class RingController extends ChangeNotifier {
   /// Item 133: a reading is new only if the ring sent a value during this
   /// measurement, and the value shown is that one, written as the top of
   /// the screen writes it. It is then kept, so it appears in the list.
-  void _recordMeasurementOutcome() {
-    final type = _activeMeasureType;
-    if (type == null) return;
-    final reading = _measureCaptured ? _measuredReading : null;
+  void _endReading({required bool completed}) {
+    _measurementTimeout?.cancel();
+    final type = _activeMeasureType!;
+    final isSvara = _repo.activeKind == RingKind.svara;
+    final at = _measuredReading?.at ?? DateTime.now();
+    final until = isSvara ? at : DateTime.now().add(kSavedAfterReading);
+    final reading = _measuredReading?.takenBetween(_readingFrom, until);
+    _clearReading();
     _lastMeasurement = MeasurementOutcome(
       type: type,
       captured: reading != null,
-      at: reading?.at ?? DateTime.now(),
+      completed: completed,
+      from: _readingFrom,
+      until: until,
+      at: at,
       value: reading?.text,
     );
-    if (reading != null && reading.kind != VitalsMetricKind.stress) {
-      unawaited(_keepCapturedReading(reading));
-    }
-    _measuredReading = null;
+    _testStatus = reading == null
+        ? "Couldn't get a reading. Keep the ring snug and try again."
+        : 'Reading saved.';
+    if (reading == null) return;
+    unawaited(_keepCapturedReading(reading));
+    if (isSvara) _addToHistory([reading]);
   }
 
-  void _completeMeasurement(String message, {required bool sync}) {
+  /// Ends the running reading after [wait], or at its limit if that is sooner.
+  void _endReadingAfter(
+    Duration wait,
+    DeviceAppControlMeasureHealthDataType type,
+  ) {
+    final run = _readingRun;
+    final left =
+        readingLimitFor(type) - DateTime.now().difference(_readingFrom!);
     _measurementTimeout?.cancel();
-    if (_disposed) return;
-    _set(() {
-      _isMeasuring = false;
-      _activeMeasurementLabel = null;
-      _testStatus = message;
-      _recordMeasurementOutcome();
+    _measurementTimeout = Timer(wait < left ? wait : left, () {
+      if (!_disposed && run == _readingRun && _isMeasuring) {
+        _endReadingAtLimit(type);
+      }
     });
+  }
+
+  /// Item 149 (2): the time is up. The newest value stands, if one came.
+  void _endReadingAtLimit(DeviceAppControlMeasureHealthDataType type) {
+    final stopped = _stopOnRing(type);
+    _set(() => _endReading(completed: false));
     _publishMeasurementSnapshot();
     _maybeSignalStepFromState();
-    if (sync) {
-      unawaited(_syncDeviceData());
+    if (!allVitalsRunning) {
+      unawaited(stopped.then((_) => _syncForReading()));
     }
+  }
+
+  /// The newest value of each kind since the last measurement ended.
+  final Map<VitalsMetricKind, CapturedReading> _sentLive = {};
+
+  /// A PRANA stores what it measures and hands it over with the next sync. A
+  /// SVARA may only send it, both when asked and when it measures by itself,
+  /// so what it sends goes into the history here.
+  void _keepWhatWasSent(Map<dynamic, dynamic> map, {required bool ended}) {
+    // A practice keeps its own heart rate, which is not a resting one.
+    if (_ringOnHold || _sessionActive || _pairedRing == null) {
+      _sentLive.clear();
+      return;
+    }
+    for (final type in const [
+      DeviceAppControlMeasureHealthDataType.heartRate,
+      DeviceAppControlMeasureHealthDataType.bloodOxygen,
+      DeviceAppControlMeasureHealthDataType.bodyTemperature,
+    ]) {
+      // One asked for here is kept once, when it is over.
+      if (type == _activeMeasureType || type == _stoppingType) continue;
+      final reading = capturedReadingFrom(map, type);
+      if (reading != null) _sentLive[reading.kind] = reading;
+    }
+    if (!ended || _sentLive.isEmpty) return;
+    final readings = _sentLive.values.toList();
+    _sentLive.clear();
+    _addToHistory(readings);
+  }
+
+  /// The day's count, from a ring that only says its total.
+  void _keepSteps(Map<dynamic, dynamic> map) {
+    final total = _stepTotalFrom(map);
+    if (total == null || _ringOnHold || _pairedRing == null) return;
+    final info = map[NativeEventType.deviceRealStep];
+    final next = withStepTotal(
+      _history,
+      at: total.at,
+      steps: total.steps,
+      distanceMeters: readInt(info, const ['distance']) ?? 0,
+      calories: readInt(info, const ['calories']) ?? 0,
+    );
+    if (identical(next, _history)) return;
+    _history = next;
+    unawaited(_saveHistory());
+  }
+
+  /// Asks for today's steps once. A practice keeps asking by itself.
+  Future<void> _readSteps() async {
+    if (_sessionActive || !countsSteps || (_features?.tracksBody ?? true)) {
+      return;
+    }
+    const steps = DeviceRealTimeDataType.step;
+    await _repo.setRealtimeData(true, dataType: steps);
+    if (!_disposed && !_sessionActive) {
+      await _repo.setRealtimeData(false, dataType: steps);
+    }
+  }
+
+  void _addToHistory(List<CapturedReading> readings) {
+    _history = readings.fold(_history, withLiveReading);
+    unawaited(_saveHistory());
   }
 
   void _resetEcgSession() {
@@ -2741,6 +3499,8 @@ class RingController extends ChangeNotifier {
 
   MeasurementPageSnapshot _currentMeasurementSnapshot() {
     return MeasurementPageSnapshot(
+      readings: List.unmodifiable(_capturedReadings),
+      kind: ringKind,
       connected: _isConnected,
       busy: _isMeasuring,
       activeMeasurement: _activeMeasurementLabel,
@@ -2789,12 +3549,14 @@ class RingController extends ChangeNotifier {
     // when it is needed. It runs whenever it is enabled and a ring is
     // paired, and says so in its notification.
     if (_foregroundServiceEnabled && _pairedRing != null) {
-      // A new service has no text yet, whatever was sent to the last one.
-      _lastForegroundNotification = null;
       unawaited(
         RingForegroundService.start(
           intervalMinutes: _periodicSyncIntervalMinutes,
-        ).then((_) => _updateForegroundNotification()),
+        ).then((_) {
+          // A new service has no text yet, whatever was sent to the last one.
+          _lastForegroundNotification = null;
+          _updateForegroundNotification();
+        }),
       );
     } else {
       unawaited(RingForegroundService.stop());
@@ -2849,7 +3611,18 @@ final ringControllerProvider = ChangeNotifierProvider<RingController>((ref) {
   final controller = RingController(
     historyCache: ref.watch(ringHistoryCacheServiceProvider),
     ecgRecords: ref.watch(ecgRecordServiceProvider),
+    recordedData: RingRecordedData(ref.watch(databaseProvider)),
   );
+  controller.onRecordedDataCleared = () {
+    ref
+      ..invalidate(personalBaselinesProvider)
+      ..invalidate(sleepExtensionProvider);
+    // Read by every sleep and readiness score, so not left to whichever
+    // screen next reads the providers.
+    sleepNightExtensions = {};
+    sleepScoreDurationTarget = const Duration(hours: 8);
+    readinessHrvRange = kHrvRange;
+  };
   // Bug 6 (1): alerts are evaluated on every background heartbeat, so the
   // elapsed-time ones fire without the UI being alive.
   controller.onBackgroundTick =
@@ -2868,9 +3641,19 @@ class MeasurementOutcome {
     required this.captured,
     required this.at,
     this.value,
+    this.completed = false,
+    this.from,
+    this.until,
   });
 
   final DeviceAppControlMeasureHealthDataType type;
+
+  /// Whether the ring itself said that it went well.
+  final bool completed;
+
+  /// When it was asked for, and the latest time the ring's record can have.
+  final DateTime? from;
+  final DateTime? until;
 
   /// Whether the ring returned a plausible value.
   final bool captured;

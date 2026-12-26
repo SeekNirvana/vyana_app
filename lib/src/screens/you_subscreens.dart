@@ -41,6 +41,14 @@ extension on ExportRange {
 /// own exports folder on this device and then offered through the system
 /// sheet, so it can reach Files, Drive or mail; nothing leaves the phone
 /// unless the person sends it.
+/// What the health export holds, for the rows that lead to it.
+String healthExportLine(RingController c) => [
+      if (c.countsSteps) 'Summary',
+      c.countsSteps ? 'every reading' : 'Every reading',
+      if (c.tracksBody) 'sleep nights',
+      if (c.ringKind.hasEcg) 'ECG',
+    ].join(', ');
+
 class ExportsScreen extends ConsumerStatefulWidget {
   const ExportsScreen({super.key, this.section});
 
@@ -58,7 +66,11 @@ class _ExportsScreenState extends ConsumerState<ExportsScreen> {
   String? _busy;
   String? _lastPath;
 
-  Future<void> _run(String label, Future<String> Function() job) async {
+  Future<void> _run(
+    String label,
+    Future<String> Function() job, {
+    Future<FileOfferResult> Function()? offer,
+  }) async {
     setState(() => _busy = label);
     try {
       final path = await job();
@@ -67,7 +79,9 @@ class _ExportsScreenState extends ConsumerState<ExportsScreen> {
       // Saved, then offered. The file is written first and kept, so a
       // closed sheet or a phone that cannot open one still leaves the
       // person with their export rather than nothing.
-      final delivery = exportDelivery(await _offer(File(path)));
+      final delivery = exportDelivery(
+        await (offer?.call() ?? _offer(File(path))),
+      );
       if (!mounted) return;
       showVyanaSnackBar(
         context,
@@ -81,6 +95,19 @@ class _ExportsScreenState extends ConsumerState<ExportsScreen> {
     } finally {
       if (mounted) setState(() => _busy = null);
     }
+  }
+
+  /// [_run] for an export that is more than one file.
+  Future<void> _runAll(String label, Future<List<File>> Function() job) async {
+    List<File> files = const [];
+    await _run(
+      label,
+      () async => (files = await job()).last.path,
+      offer: () => const FileExchangeService().offerFiles(
+        files: files,
+        subject: 'Vyana voice notes',
+      ),
+    );
   }
 
   Future<FileOfferResult> _offer(File file) {
@@ -182,15 +209,21 @@ class _ExportsScreenState extends ConsumerState<ExportsScreen> {
           ],
         ),
         const SizedBox(height: 18),
-        if (_show(ExportSection.health))
+        if (_show(ExportSection.health) &&
+            (ring.takesReadings ||
+                (ref.watch(_ecgRecordingsProvider).valueOrNull ?? const [])
+                    .isNotEmpty))
         _ExportGroup(
           icon: 'activity',
           title: 'Health data',
           blurb: 'From your ring, for the period chosen above.',
           children: [
+            if (ring.countsSteps)
             _ExportOption(
               title: 'Summary',
-              blurb: 'A row per day: readiness, sleep, HRV, resting HR, movement',
+              blurb: ring.tracksBody
+                  ? 'A row per day: readiness, sleep, HRV, resting HR, movement'
+                  : 'A row per day, with your steps and distance',
               tag: 'CSV',
               busy: _busy == 'summary',
               onTap: () => _run(
@@ -202,9 +235,12 @@ class _ExportsScreenState extends ConsumerState<ExportsScreen> {
                 ),
               ),
             ),
+            if (ring.takesReadings)
             _ExportOption(
               title: 'Every vital reading',
-              blurb: 'Each HR, HRV, SpO₂, temperature, BP and glucose reading with its timestamp',
+              blurb: ring.tracksBody
+                  ? 'Each HR, HRV, SpO₂, temperature, BP and glucose reading with its timestamp'
+                  : 'Each reading you took, with its time',
               tag: 'CSV',
               busy: _busy == 'vital readings',
               onTap: () => _run(
@@ -212,6 +248,7 @@ class _ExportsScreenState extends ConsumerState<ExportsScreen> {
                 () => exportVitalReadings(ring.history, since: _range.since),
               ),
             ),
+            if (ring.tracksBody)
             _ExportOption(
               title: 'Sleep nights',
               blurb: 'Per night: asleep time, deep / light / REM / awake, score',
@@ -222,6 +259,9 @@ class _ExportsScreenState extends ConsumerState<ExportsScreen> {
                 () => exportSleepNights(ring.history, since: _range.since),
               ),
             ),
+            if (ring.ringKind.hasEcg ||
+                (ref.watch(_ecgRecordingsProvider).valueOrNull ?? const [])
+                    .isNotEmpty)
             _ExportOption(
               title: 'ECG recordings',
               blurb: 'Full waveforms and the ring\'s classification for each recording',
@@ -275,6 +315,18 @@ class _ExportsScreenState extends ConsumerState<ExportsScreen> {
                 () => exportJournal(db, since: _range.since, types: const {}, includeMeals: true),
               ),
             ),
+            if ((ref.watch(voiceNotesProvider).valueOrNull ?? const [])
+                .isNotEmpty)
+              _ExportOption(
+                title: 'Voice notes',
+                blurb: 'All of them, with their sound and any words',
+                tag: 'AUDIO',
+                busy: _busy == 'voice notes',
+                onTap: () => _runAll(
+                  'voice notes',
+                  () => exportVoiceNotes(ref.read(voiceNotesServiceProvider)),
+                ),
+              ),
           ],
         ),
         if (_show(ExportSection.archive))
@@ -824,6 +876,8 @@ class NotificationSettingsScreen extends ConsumerWidget {
     final t = context.vyana;
     final prefs = ref.watch(notificationPrefsProvider);
     final ctl = ref.read(notificationPrefsProvider.notifier);
+    final tracksBody =
+        ref.watch(ringControllerProvider.select((c) => c.tracksBody));
     return _EditorScaffold(
       title: 'Notifications',
       sub: 'You',
@@ -833,9 +887,11 @@ class NotificationSettingsScreen extends ConsumerWidget {
       onSave: () => Navigator.of(context).pop(),
       children: [
         Text(
-          'Vyana pushes only when it cannot tell you later. A missing ring is '
-          'urgent because data is being lost right now; a readiness score is '
-          'not, because it will still be here when you open the app.',
+          tracksBody
+              ? 'Vyana pushes only when it cannot tell you later. A missing ring is '
+                  'urgent because data is being lost right now; a readiness score is '
+                  'not, because it will still be here when you open the app.'
+              : 'Vyana pushes only when it cannot tell you later.',
           style: VyanaType.caption.copyWith(color: t.textSec, height: 1.45),
         ),
         const SizedBox(height: 16),
@@ -845,6 +901,7 @@ class NotificationSettingsScreen extends ConsumerWidget {
           on: prefs.ringAndData,
           onTap: () => ctl.setRingAndData(!prefs.ringAndData),
         ),
+        if (tracksBody)
         _NotifyRow(
           title: 'Health alerts',
           blurb: 'Resting heart rate well outside your band, or a blood-oxygen drop.',
@@ -853,10 +910,14 @@ class NotificationSettingsScreen extends ConsumerWidget {
         ),
         _NotifyRow(
           title: 'Nudges',
-          blurb: 'Sleep summary ready, practice reminders, a streak about to break. Off by default.',
+          blurb: tracksBody
+              ? 'Sleep summary ready, practice reminders, a streak about to break. Off by default.'
+              : 'Practice reminders. Off by default.',
           on: prefs.nudges,
           onTap: () => ctl.setNudges(!prefs.nudges),
         ),
+        // Counted from the ring's steps.
+        if (tracksBody)
         _NotifyRow(
           title: 'Nudge me after sitting still',
           blurb: 'Fewer than about 100 steps in two hours. At most twice a '
@@ -971,6 +1032,8 @@ class _NovaFootprintScreenState extends ConsumerState<NovaFootprintScreen> {
       destructive: true,
     );
     if (confirmed != true || !mounted) return;
+    // Removing the model closes it; the guide must not keep a closed chat.
+    await ref.read(guideRuntimeServiceProvider).offload();
     await ref.read(guideModelManagerProvider).deleteModel(GuideKind.nova);
     await _load();
   }

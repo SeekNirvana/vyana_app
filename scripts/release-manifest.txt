@@ -48,8 +48,6 @@ MEAL PHOTO
 
 # v1.0.5 — Ring onboarding wizard
 Name your ring
-Wipe old ring data
-Skip — keep existing data
 Keep Vyana running
 Always-on service
 Let's Go!
@@ -57,10 +55,11 @@ completeRingOnboarding
 
 # v1.0.5 — Sync interval, health monitoring, foreground heartbeat, reconnect backoff
 applyPeriodicSyncInterval
+Erase what the ring stored
 ring_foreground_sync_tick
 Vyana is running
 Keeping your ring connected
-Checking paired PRANA ring
+Checking paired
 Ring offline
 
 # v1.1.0 — Vyana 2.0: Home · Metrics · Practice · Journal · You, Nova pill, patterns
@@ -130,7 +129,7 @@ trained athletes
 counts as light sleep
 worked out from your HRV
 sends alerts while Vyana is closed
-PRANA RINGS NEAR ME
+RINGS NEAR ME
 Up to date
 No sessions in the last 7 days
 Where it went
@@ -151,7 +150,7 @@ CONNECTING TO YOUR RING
 Reaching your ring
 on its charger with the lights on, and try again.
 ON THE CHARGER
-PRANA rings
+No rings found
 LAST 7 DAYS
 Your practice
 Suggested activity
@@ -178,15 +177,12 @@ How often the ring measures you
 How often Vyana collects it
 Two intervals, two batteries. The ring measures you on its own;
 Keep collecting in the background
-Start fresh
 Erase what the ring stored
-This is not the ring Vyana was using. Choose what to clear
 currentRingNeedsOnboarding
 clearRingRecordedData
 Display size
 More fits on screen
 DisplayScaleLayer
-Skip — set this later
 Light, dark, or whatever the phone is set to
 kokoro-en-v0_19
 AudioRouteService
@@ -213,7 +209,6 @@ Track my cycle
 # v1.1.6 — Your data: back up, restore, say where history lives (53)
 Back up automatically every week
 Choose a passphrase
-Start fresh
 Choose backup
 Without this passphrase
 
@@ -310,3 +305,8 @@ Model and voice
 
 # v1.1.8 — Share the sync log
 Share log
+
+# v1.2.0 — SVARA: hold to talk, voice notes, recordings on the ring
+Listening. Let go when you are done.
+Move all to phone
+Download the speech model?

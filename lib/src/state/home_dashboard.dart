@@ -310,7 +310,7 @@ class HomeDashboard {
         const HomeInsight(
           'nova',
           'Ring',
-          'Connect and sync your PRANA ring to unlock daily steps, sleep, and vitals here.',
+          'Connect and sync your ring to unlock daily steps, sleep, and vitals here.',
           'readiness',
         ),
       );

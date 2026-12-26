@@ -458,10 +458,12 @@ class _YourWeekScreenState extends ConsumerState<YourWeekScreen> {
                   Expanded(
                     child: _MindfulCard(minutes: summary.mindfulMinutes),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _HrvCard(controller: ring, period: _period),
-                  ),
+                  if (ring.tracksBody) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _HrvCard(controller: ring, period: _period),
+                    ),
+                  ],
                 ],
               ),
               const SizedBox(height: 18),

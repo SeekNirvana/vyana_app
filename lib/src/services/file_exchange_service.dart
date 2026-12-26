@@ -82,12 +82,21 @@ class FileExchangeService {
   Future<FileOfferResult> offerFile({
     required File file,
     required String subject,
+  }) =>
+      offerFiles(files: [file], subject: subject);
+
+  /// Offers several files at once. None are offered if any is missing.
+  Future<FileOfferResult> offerFiles({
+    required List<File> files,
+    required String subject,
   }) async {
-    if (!file.existsSync()) return FileOfferResult.unavailable;
+    if (files.isEmpty || files.any((file) => !file.existsSync())) {
+      return FileOfferResult.unavailable;
+    }
     try {
       final result = await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(file.path)],
+          files: [for (final file in files) XFile(file.path)],
           subject: subject,
           // Item 122: iPad presents the sheet as a popover and needs an
           // anchor; without one it fails to open. The middle of the screen
@@ -104,7 +113,7 @@ class FileExchangeService {
           return FileOfferResult.unavailable;
       }
     } on Object catch (error) {
-      debugPrint('[FileExchange] could not offer ${file.path}: $error');
+      debugPrint('[FileExchange] could not offer ${files.first.path}: $error');
       return FileOfferResult.unavailable;
     }
   }

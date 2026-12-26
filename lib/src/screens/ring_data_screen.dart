@@ -99,7 +99,10 @@ class _RingDataScreenState extends State<RingDataScreen> {
 
   void _setMonitorInterval(int minutes) {
     setState(() {
-      _monitorInterval = clampHealthMonitoringInterval(minutes);
+      _monitorInterval = clampHealthMonitoringInterval(
+        minutes,
+        min: widget.controller.ringKind.monitoringMinMinutes,
+      );
       _feedback = null;
       _feedbackOk = null;
       _saved = false;
@@ -153,6 +156,30 @@ class _RingDataScreenState extends State<RingDataScreen> {
     setState(() => _saved = true);
   }
 
+  bool _erasing = false;
+
+  Future<void> _eraseRing() async {
+    final confirmed = await showVyanaConfirmDialog<bool>(
+      context: context,
+      title: 'Erase what the ring stored?',
+      message: 'This erases the health readings on the ring and clears the '
+          'ring history in Vyana. Your journal, practices and cycle stay. It '
+          'cannot be undone.',
+      confirmLabel: 'Erase',
+      destructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _erasing = true);
+    final result = await widget.controller.deleteRingHealthData();
+    if (!mounted) return;
+    setState(() => _erasing = false);
+    showVyanaSnackBar(
+      context,
+      message: result.message,
+      success: result.success,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.vyana;
@@ -171,16 +198,25 @@ class _RingDataScreenState extends State<RingDataScreen> {
       onSave: _save,
       children: [
         Text(
-          'Two intervals, two batteries. The ring measures you on its own; '
-          'Vyana collects what it recorded.',
+          c.tracksBody
+              ? 'Two intervals, two batteries. The ring measures you on its own; '
+                  'Vyana collects what it recorded.'
+              : c.takesReadings
+              ? 'The ring also takes readings on its own and sends them as it '
+                  'goes, so keep it near your phone.'
+              : 'Vyana checks the ring for anything new, and stays connected '
+                  'to it.',
           style: VyanaType.caption.copyWith(color: t.textSec, height: 1.45),
         ),
         if (c.supportsHealthMonitoring) ...[
           const SizedBox(height: 20),
           _RingDataSection(
             heading: 'How often the ring measures you',
-            note: 'Spends ring battery. Keeps going out of range — those '
-                'readings arrive on the next collection.',
+            note: c.tracksBody
+                ? 'Spends ring battery. Keeps going out of range — those '
+                    'readings arrive on the next collection.'
+                : 'Spends ring battery. Out of range of the phone, readings '
+                    'may be lost.',
           ),
           const SizedBox(height: 8),
           Panel(
@@ -225,7 +261,7 @@ class _RingDataScreenState extends State<RingDataScreen> {
             const SizedBox(height: 12),
             RingIntervalStepper(
               minutes: _monitorInterval,
-              min: kHealthMonitoringMinInterval,
+              min: c.ringKind.monitoringMinMinutes,
               max: kHealthMonitoringMaxInterval,
               presets: kHealthMonitoringPresetIntervals,
               onChanged: _setMonitorInterval,
@@ -236,7 +272,8 @@ class _RingDataScreenState extends State<RingDataScreen> {
             _NotePanel(
               icon: 'bluetooth',
               color: t.gold,
-              text: 'Connect your PRANA ring to change what it measures.',
+              text: 'Connect your ${c.ringKind.ringName} to change what it '
+                  'measures.',
             )
           else if (_feedback != null)
             _NotePanel(
@@ -248,9 +285,13 @@ class _RingDataScreenState extends State<RingDataScreen> {
         ],
         const SizedBox(height: 20),
         _RingDataSection(
-          heading: 'How often Vyana collects it',
-          note: 'Spends phone battery. Only changes how fresh what you see '
-              'is — nothing is lost by collecting less often.',
+          heading: c.tracksBody
+              ? 'How often Vyana collects it'
+              : 'How often Vyana checks the ring',
+          note: c.tracksBody
+              ? 'Spends phone battery. Only changes how fresh what you see '
+                  'is — nothing is lost by collecting less often.'
+              : 'Spends phone battery. Its battery level and anything new.',
         ),
         const SizedBox(height: 8),
         RingIntervalStepper(
@@ -304,6 +345,28 @@ class _RingDataScreenState extends State<RingDataScreen> {
                 ),
               ],
             ),
+          ),
+        ],
+        if (c.pairedRing != null && c.ringKind.canEraseHistory) ...[
+          const SizedBox(height: 20),
+          const _RingDataSection(
+            heading: 'What the ring still holds',
+            note: 'A ring used before may hold readings from then. Erasing '
+                'them starts your history today.',
+          ),
+          const SizedBox(height: 8),
+          SettingsGroup(
+            rows: [
+              SettingsRow(
+                icon: 'ring',
+                iconColor: t.gold,
+                label: _erasing ? 'Erasing…' : 'Erase what the ring stored',
+                subtitle: c.isConnected
+                    ? null
+                    : 'Connect your ${c.ringKind.ringName} first',
+                onTap: c.isConnected && !_erasing ? _eraseRing : null,
+              ),
+            ],
           ),
         ],
         if (_saved) ...[

@@ -70,36 +70,47 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         // ── Measured ───────────────────────────────────────────────────────
         // "Check vitals" runs the hands-off Monitor-all-vitals pass (the
         // eyebrow shows progress); Metrics is one tap away on the nav.
-        QuietHeading(
-          "Today's read",
-          action: !hasRing
-              ? null
-              : controller.allVitalsRunning
-              ? 'Checking…'
-              : 'Check vitals',
-          onAction: controller.allVitalsRunning
-              ? null
-              : () => unawaited(controller.runAllVitals()),
-        ),
-        const SizedBox(height: 14),
-        _ReadinessRead(
-          controller: controller,
-          dashboard: dashboard,
-          state: state,
-          intent: intent,
-          stale: stale,
-          hasRing: hasRing,
-        ),
-        const SizedBox(height: 16),
-        _MetricCards(
-          controller: controller,
-          dashboard: dashboard,
-          stale: stale,
-          hasRing: hasRing,
-        ),
-        // Bug 14(d): the one correction the app offers for a night the ring
-        // ended at a brief waking. Sits under the Sleep card it concerns.
-        _SleptOnPrompt(controller: controller),
+        // Every ring that takes readings has this same block. What fills it
+        // depends on what the ring measures.
+        if (controller.tracksBody || controller.takesReadings) ...[
+          QuietHeading(
+            "Today's read",
+            action: !hasRing
+                ? null
+                : !controller.allVitalsRunning
+                ? 'Check vitals'
+                : controller.canCancelReading
+                ? 'Cancel'
+                : 'Checking…',
+            onAction: !controller.allVitalsRunning
+                ? () => unawaited(controller.runAllVitals())
+                : controller.canCancelReading
+                ? () => unawaited(controller.cancelReading())
+                : null,
+          ),
+          const SizedBox(height: 14),
+          if (controller.tracksBody)
+            _ReadinessRead(
+              controller: controller,
+              dashboard: dashboard,
+              state: state,
+              intent: intent,
+              stale: stale,
+              hasRing: hasRing,
+            )
+          else
+            _CheckedRead(controller: controller),
+          const SizedBox(height: 16),
+          _MetricCards(
+            controller: controller,
+            dashboard: dashboard,
+            stale: stale,
+            hasRing: hasRing,
+          ),
+          // Bug 14(d): the one correction the app offers for a night the ring
+          // ended at a brief waking. Sits under the Sleep card it concerns.
+          _SleptOnPrompt(controller: controller),
+        ],
         // Item 108: once, after the first sync, the one sentence about
         // where history lives, with the answer to it.
         _FirstSyncBackupCard(hasSynced: controller.lastSyncedAt != null),
@@ -113,6 +124,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           readiness: dashboard.readinessScore,
           moment: moment,
         ),
+        if (controller.canHoldToTalk) ...[
+          const SizedBox(height: 22),
+          const _HoldToTalkCard(),
+        ],
       ],
     );
   }
@@ -321,6 +336,211 @@ class _RingPill extends StatelessWidget {
   }
 }
 
+/// Today's read for a ring that measures only when asked, in the place where
+/// readiness is for the others. It has no score, so the circle has no number:
+/// one there would pass for readiness.
+class _CheckedRead extends StatelessWidget {
+  const _CheckedRead({required this.controller});
+
+  final RingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.vyana;
+    final checks = _checksToday(controller);
+    final read = [
+      for (final check in checks) ?check.last,
+    ];
+    final running = controller.allVitalsRunning;
+    final failed = controller.allVitalsPhase == AllVitalsPhase.failed;
+    final none = scoreLook(null, t);
+    final color = read.isEmpty && !running ? none.hue : t.green;
+    final newest = read.isEmpty
+        ? null
+        : read.map((p) => p.time).reduce((a, b) => a.isAfter(b) ? a : b);
+    // Or a check that read nothing looks like one that went well, because the
+    // earlier reading is still here. A later reading settles it.
+    final finished = controller.allVitalsFinishedAt;
+    final missed = controller.allVitalsMissedSome &&
+        finished != null &&
+        DateUtils.isSameDay(finished, DateTime.now()) &&
+        !(newest?.isAfter(finished) ?? false);
+    final message =
+        running || failed || missed ? controller.allVitalsMessage : null;
+    int? valueOf(VitalsMetricKind kind) => checks
+        .where((check) => check.kind == kind)
+        .firstOrNull
+        ?.last
+        ?.value
+        .round();
+    final total = running ? controller.allVitalsTotal : checks.length;
+    final done = running ? controller.allVitalsDone : read.length;
+    return _ReadFrame(
+      progress: total == 0 ? 0 : 100 * done / total,
+      color: color,
+      center: read.isEmpty && !running
+          ? null
+          : VyanaIcon('heart', size: 34, color: color),
+      word: running
+          ? 'Checking'
+          : newest == null
+          ? none.state
+          : 'Checked',
+      note: running
+          ? '$done OF $total'
+          : newest == null
+          ? 'NO READING YET'
+          : 'TODAY AT ${_clockOrDate(newest)}',
+      noteColor: none.soft,
+      sentence: message ??
+          (newest == null
+              ? 'Wear your ring snugly, rest your hand and tap Check vitals. '
+                  'It takes about two minutes.'
+              : wellnessResultSentence(
+                  WellnessState.fromCheck(
+                    heartRate: valueOf(VitalsMetricKind.heartRate),
+                    bloodOxygen: valueOf(VitalsMetricKind.spo2),
+                  ),
+                )),
+    );
+  }
+}
+
+/// What Check vitals reads on a ring that measures only when asked, with
+/// today's last reading of each.
+List<({VitalsMetricKind kind, VitalHistoryPoint? last})> _checksToday(
+  RingController controller,
+) {
+  final now = DateTime.now();
+  final day = DateTime(now.year, now.month, now.day);
+  final features = controller.features;
+  return [
+    for (final (kind, key) in const [
+      (VitalsMetricKind.heartRate, 'isSupportHeartRate'),
+      (VitalsMetricKind.spo2, 'isSupportBloodOxygen'),
+    ])
+      if (features?.supports(key) ?? true)
+        (
+          kind: kind,
+          last: _readingToday(vitalHistoryPoints(controller.history, kind), day),
+        ),
+  ];
+}
+
+/// The cards of a ring that measures only when asked: today's last reading of
+/// each, and the day's steps. No arrows, because there is no base to compare
+/// with.
+List<HomeMetricCardData> checkedMetricCards(
+  RingController c,
+  HomeDashboard dashboard,
+  VyanaColors t,
+) {
+  HomeMetricCardData card({
+    required VitalsMetricKind kind,
+    required String label,
+    required String icon,
+    required Color ink,
+    required String unit,
+    required int? value,
+    required String word,
+    String quality = 'level',
+  }) =>
+      HomeMetricCardData(
+        kind: kind,
+        label: label,
+        icon: icon,
+        ink: ink,
+        unit: unit,
+        value: value == null ? null : _thousands(value),
+        verdict: value == null ? 'No reading' : word,
+        quality: value == null ? 'none' : quality,
+        direction: null,
+      );
+  return [
+    for (final (:kind, :last) in _checksToday(c))
+      if (kind == VitalsMetricKind.heartRate)
+        card(
+          kind: kind,
+          label: 'HEART',
+          icon: 'heart',
+          ink: t.idRestHr,
+          unit: ' bpm',
+          value: last?.value.round(),
+          word: WellnessState.fromCheck(heartRate: last?.value.round())
+              .signals
+              .map((signal) => signal.reading)
+              .join(),
+        )
+      else
+        card(
+          kind: kind,
+          label: 'OXYGEN',
+          icon: 'drop',
+          ink: t.idOther,
+          unit: ' %',
+          value: last?.value.round(),
+          word: WellnessState.fromCheck(bloodOxygen: last?.value.round())
+              .signals
+              .map((signal) => signal.reading)
+              .join(),
+        ),
+    if (c.countsSteps)
+      card(
+        kind: VitalsMetricKind.steps,
+        label: 'STEPS',
+        icon: 'walk',
+        ink: t.idOther,
+        unit: '',
+        value: dashboard.todaySteps,
+        word: 'Today',
+      ),
+  ];
+}
+
+/// Speaking to the phone by holding the ring, for a ring that tracks no
+/// nights and days.
+class _HoldToTalkCard extends ConsumerWidget {
+  const _HoldToTalkCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = context.vyana;
+    final usesPhoneMic =
+        ref.watch(ringVoiceProvider.select((v) => v.usesPhoneMic));
+    return HairlineCard(
+      padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+      onTap: () => openVoiceNotes(context),
+      child: Row(
+        children: [
+          VyanaIcon('mic', size: 20, color: t.green),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Hold your ring and speak',
+                  style: VyanaType.label.copyWith(color: t.text, fontSize: 16.5),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${usesPhoneMic ? 'Your phone listens while you hold it, '
+                      'with Vyana open. ' : ''}'
+                  'Nova answers if she is set up. Otherwise it is kept with '
+                  'your voice notes.',
+                  style:
+                      VyanaType.bodySm.copyWith(color: t.textSec, height: 1.45),
+                ),
+              ],
+            ),
+          ),
+          VyanaIcon('chevR', size: 18, color: t.textMuted),
+        ],
+      ),
+    );
+  }
+}
+
 // ── Readiness ───────────────────────────────────────────────────────────────
 
 /// 104px arc around a 38px score, state word beside it, then one sentence
@@ -384,34 +604,78 @@ class _ReadinessRead extends StatelessWidget {
         : 'Explore breath, movement and rest. Add a ring when you are ready '
               'for sleep, HRV and daily readiness.';
 
+    return _ReadFrame(
+      progress: (score ?? 0).toDouble(),
+      color: look.hue,
+      number: score,
+      // Bug 36: no score, so no word. A verdict here would be about a night
+      // the ring has not handed over yet.
+      word: pending ? null : look.state,
+      note: note,
+      noteColor: noteColor,
+      sentence: sentence,
+    );
+  }
+}
+
+/// The circle, the word beside it, and one sentence. Home looks the same with
+/// every ring because each fills this one.
+class _ReadFrame extends StatelessWidget {
+  const _ReadFrame({
+    required this.progress,
+    required this.color,
+    required this.word,
+    required this.note,
+    required this.noteColor,
+    required this.sentence,
+    this.number,
+    this.center,
+  });
+
+  /// 0 to 100.
+  final double progress;
+  final Color color;
+  final int? number;
+
+  /// In the circle instead of [number].
+  final Widget? center;
+  final String? word;
+  final String note;
+  final Color noteColor;
+  final String sentence;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.vyana;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
             ProgressRing(
-              value: (score ?? 0).toDouble(),
+              value: progress,
               size: 100,
               stroke: 6,
-              color: look.hue,
+              color: color,
               track: t.mutedInk.withValues(alpha: 0.16),
-              child: SizedBox(
-                width: 64,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    score == null ? '—' : '$score',
-                    style: TextStyle(
-                      fontFamily: VyanaType.sans,
-                      fontSize: 38,
-                      height: 1,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -1,
-                      color: look.hue,
+              child: center ??
+                  SizedBox(
+                    width: 64,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        number == null ? '—' : '$number',
+                        style: TextStyle(
+                          fontFamily: VyanaType.sans,
+                          fontSize: 38,
+                          height: 1,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -1,
+                          color: color,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
             ),
             const SizedBox(width: 18),
             Expanded(
@@ -419,11 +683,9 @@ class _ReadinessRead extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Bug 36: no score, so no word. A verdict here would be
-                  // about a night the ring has not handed over yet.
-                  if (!pending) ...[
+                  if (word case final word?) ...[
                     Text(
-                      look.state,
+                      word,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -431,7 +693,7 @@ class _ReadinessRead extends StatelessWidget {
                         fontSize: 31,
                         fontWeight: FontWeight.w600,
                         height: 1,
-                        color: look.hue,
+                        color: color,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -671,14 +933,16 @@ class _MetricCards extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.vyana;
     final profile = ref.watch(userProfileProvider).valueOrNull;
-    final cards = homeMetricCards(
-      controller,
-      dashboard,
-      t,
-      baselines: ref.watch(personalBaselinesProvider),
-      trainingFrequency:
-          TrainingFrequencyX.fromName(profile?.trainingFrequency),
-    );
+    final cards = !controller.tracksBody
+        ? checkedMetricCards(controller, dashboard, t)
+        : homeMetricCards(
+            controller,
+            dashboard,
+            t,
+            baselines: ref.watch(personalBaselinesProvider),
+            trainingFrequency:
+                TrainingFrequencyX.fromName(profile?.trainingFrequency),
+          );
     Widget card(int i) => _MetricCard(
       data: cards[i],
       stale: stale,
@@ -1226,6 +1490,9 @@ class _SuggestedPractice extends ConsumerWidget {
     // Bug 45: one rule, one card — the heading, the practice and its length
     // all come from the moment of day.
     final suggestion = homeSuggestionFor(
+      tracksBody: ref.watch(
+        ringControllerProvider.select((c) => c.tracksBody),
+      ),
       intent: intent,
       state: state,
       readiness: readiness,

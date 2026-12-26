@@ -43,12 +43,45 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
   late final _input = TextEditingController(text: widget.question);
   final _scroll = ScrollController();
   bool _sending = false;
+  late final RingVoiceController _ringVoice = ref.read(ringVoiceProvider);
+
+  @override
+  void initState() {
+    super.initState();
+    _ringVoice
+      ..openChats += 1
+      ..addListener(_answerRing);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _answerRing());
+  }
 
   @override
   void dispose() {
+    _ringVoice
+      ..openChats -= 1
+      ..removeListener(_answerRing);
     _input.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// Sends what was said into the ring. One at a time, and after whatever is
+  /// being answered now.
+  void _answerRing() {
+    if (!mounted || _sending || _ringVoice.question == null) return;
+    final question = _ringVoice.takeQuestion();
+    if (question == null) return;
+    unawaited(() async {
+      final guide =
+          guideById(ref.read(activeGuideIdProvider)) ?? kActiveGuides.first;
+      _ensureConversation(guide);
+      final done = await _send(guide, text: question.text, spoken: true);
+      if (done) {
+        await _ringVoice.answered(question);
+      } else {
+        _ringVoice.notAnswered();
+      }
+      _answerRing();
+    }());
   }
 
   /// The conversation outlives this screen now, so coming back shows what
@@ -61,13 +94,14 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
         );
   }
 
-  Future<void> _send(
+  /// True once Nova has answered in full.
+  Future<bool> _send(
     GuidePersona guide, {
     String? text,
     bool spoken = false,
   }) async {
     final prompt = (text ?? _input.text).trim();
-    if (prompt.isEmpty || _sending) return;
+    if (prompt.isEmpty || _sending) return false;
 
     final backend = ref.read(aiBackendProvider);
     final onCloud = backend.backend == AiBackend.cloud && backend.cloudReady;
@@ -78,8 +112,8 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
     // someone's vitals are about to travel. Declining leaves the typed
     // message in the box, so the answer to "no" is not also losing what
     // you wrote.
-    if (onCloud && !await _confirmEndpointSend(backend)) return;
-    if (!mounted) return;
+    if (onCloud && !await _confirmEndpointSend(backend)) return false;
+    if (!mounted) return false;
 
     setState(() {
       _input.clear();
@@ -99,7 +133,7 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
           : ref.read(onDeviceModelProvider).label,
     );
     _scrollToEnd();
-    await _reply(guide, prompt, replyIndex);
+    return _reply(guide, prompt, replyIndex);
   }
 
   /// Item 123: Try again on a reply that was cut off. Streams into the same
@@ -113,8 +147,9 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
     await _reply(guide, prompt, replyIndex);
   }
 
-  /// Streams Nova's answer to [prompt] into the bubble at [replyIndex].
-  Future<void> _reply(GuidePersona guide, String prompt, int replyIndex) async {
+  /// Streams Nova's answer to [prompt] into the bubble at [replyIndex]. True
+  /// if all of it arrived.
+  Future<bool> _reply(GuidePersona guide, String prompt, int replyIndex) async {
     // Item 51: the model used to be sent the typed text and nothing else, so
     // it could not answer a question about the user's own data — and there
     // was never a privacy reason for it, since model and data are both on
@@ -146,22 +181,19 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
           data: novaData,
           lookupBlock: lookup,
         )) {
-          if (!mounted) return;
+          if (!mounted) return false;
           history.updateReply(replyIndex, partial);
           _scrollToEnd();
         }
-        // Item 134: speak only once the whole reply is written. Generating
-        // a sentence's audio blocks for a second or two, which ended the
-        // stream early when it ran while the reply was still coming in.
+        // Item 134: speak only once the whole reply is written, so writing
+        // it and generating its audio do not compete for the phone.
         if (aloud()) {
           final reply = history.messages[replyIndex].text.trim();
           if (reply.isNotEmpty && !RegExp(r'[.!?…)"”]$').hasMatch(reply)) {
             debugPrint('[Nova] reply ended mid-sentence with the voice on: '
                 '…${reply.substring(reply.length > 40 ? reply.length - 40 : 0)}');
           }
-          for (final sentence in splitSpokenSentences(reply)) {
-            voice.queueSpeak(stripGuideMarkdown(sentence));
-          }
+          _readAloud(voice, reply);
         }
         if (runtime.madeRoomForLastReply) history.noteMadeRoom(replyIndex);
       } else {
@@ -171,28 +203,37 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
           data: novaData,
           lookupBlock: lookup,
         );
-        if (!mounted) return;
+        if (!mounted) return false;
         history.updateReply(replyIndex, reply);
         if (runtime.madeRoomForLastReply) history.noteMadeRoom(replyIndex);
-        if (aloud() && reply.trim().isNotEmpty) {
-          unawaited(voice.speak(stripGuideMarkdown(reply)));
-        }
+        if (aloud()) _readAloud(voice, reply);
       }
+      return true;
     } on NovaReplyCutOff catch (cut) {
       // Item 123: half an answer is shown as half an answer, with Try
       // again, and never stored as if it were complete.
       history.markCutOff(replyIndex, cut.partial);
+      return false;
     } catch (e) {
       history.updateReply(
         replyIndex,
         'I couldn\'t finish that just now. Please try again.\n\n($e)',
       );
+      return false;
     } finally {
       // Whatever the bubble ended up saying — the answer, or the apology —
       // is what the transcript should show, so it is stored either way.
       await history.finishReply(replyIndex);
       if (mounted) setState(() => _sending = false);
       _scrollToEnd();
+    }
+  }
+
+  /// A sentence at a time, so the first is heard while the rest are still to
+  /// be generated.
+  void _readAloud(GuideVoiceService voice, String reply) {
+    for (final sentence in splitSpokenSentences(reply)) {
+      voice.queueSpeak(stripGuideMarkdown(sentence));
     }
   }
 
@@ -378,7 +419,12 @@ class _GuidesScreenState extends ConsumerState<GuidesScreen> {
       GuidePersona guide, Color ac, List<GuideMessage> messages) {
     final showQuickPrompts = messages.length <= 1 && !_sending;
     final forgetNoticeAt = ref.watch(chatHistoryProvider).forgetNoticeIndex;
-    final quickPrompts = guideDefinitionFor(guide).quickPrompts;
+    final tracksBody =
+        ref.watch(ringControllerProvider.select((c) => c.tracksBody));
+    final quickPrompts = [
+      for (final prompt in guideDefinitionFor(guide).quickPrompts)
+        if (tracksBody || prompt != kReadinessPrompt) prompt,
+    ];
     return ListView.builder(
       controller: _scroll,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -432,6 +478,7 @@ class _GuideDownloadGate extends ConsumerWidget {
     final isDownloading = downloading != null;
     final failed = state.status == GuideModelStatus.failed;
     final onCloud = backend == AiBackend.cloud;
+    final tooOld = !onCloud && !manager.runtimeAvailable;
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -452,7 +499,9 @@ class _GuideDownloadGate extends ConsumerWidget {
           Text(
               onCloud
                   ? 'Finish setting up your endpoint'
-                  : 'Bring ${guide.name} on-device',
+                  : tooOld
+                      ? '${guide.name} needs a server on this phone'
+                      : 'Bring ${guide.name} on-device',
               textAlign: TextAlign.center,
               style: VyanaType.titleSerif.copyWith(color: t.text)),
           const SizedBox(height: 8),
@@ -460,12 +509,14 @@ class _GuideDownloadGate extends ConsumerWidget {
             onCloud
                 ? 'Nova is set to think on your own server, and it still '
                     'needs an address and a model name before she can answer.'
-                : guideDefinitionFor(guide).shortDescription,
+                : tooOld
+                    ? kModelNeedsNewerAndroid
+                    : guideDefinitionFor(guide).shortDescription,
             textAlign: TextAlign.center,
             style: VyanaType.body.copyWith(color: t.textSec, height: 1.5),
           ),
           const SizedBox(height: 18),
-          if (onCloud)
+          if (onCloud || tooOld)
             Cta(
               label: 'Set up the endpoint',
               icon: 'cloud',
@@ -521,7 +572,7 @@ class _GuideDownloadGate extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 12),
-          if (!onCloud)
+          if (!onCloud && !tooOld)
             TextButton(
               onPressed: () => openAiSetup(context),
               child: Text('Model, voice and storage',

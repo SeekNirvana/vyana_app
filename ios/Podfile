@@ -1,4 +1,4 @@
-# flutter_gemma (MediaPipe GenAI), whisper_ggml_plus and record require a
+# flutter_edge_ai, whisper_ggml_plus and record require a
 # modern iOS deployment target; 16.0 matches the SeekNirvana app's setup.
 platform :ios, '16.0'
 
@@ -35,8 +35,8 @@ require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelpe
 flutter_ios_podfile_setup
 
 target 'Runner' do
-  # flutter_gemma ships static .xcframeworks (MediaPipeTasksGenAI/…C,
-  # TensorFlowLiteC). Dynamic `use_frameworks!` can't transitively link static
+  # Some plugins ship static .xcframeworks (the ring SDKs, whisper,
+  # sherpa-onnx). Dynamic `use_frameworks!` can't transitively link static
   # binaries, so link the pods statically instead.
   use_frameworks! :linkage => :static
 

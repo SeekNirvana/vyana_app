@@ -478,7 +478,7 @@ String _agoLabel(DateTime at) {
 /// reach and unsynced).
 String ringLineFor(RingController c) {
   if (!c.hasRingContext) return 'No ring yet';
-  final name = c.pairedRing?.displayName ?? 'PRANA ring';
+  final name = c.pairedRing?.displayName ?? c.ringKind.ringName;
   if (c.isSyncing) return '$name · syncing';
   if (c.isConnected) return '$name · connected';
   if (c.isConnecting) return '$name · reconnecting';
@@ -618,7 +618,8 @@ class _BluetoothOffBannerState extends State<_BluetoothOffBanner> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(13, 10, 13, 10),
         decoration: BoxDecoration(
-          color: tone.withValues(alpha: 0.09),
+          // Solid: on Home it floats over the page.
+          color: Color.alphaBlend(tone.withValues(alpha: 0.09), t.bg),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: tone.withValues(alpha: 0.32)),
         ),
@@ -748,7 +749,11 @@ class RingStaleBanner extends StatelessWidget {
     final tone = error ? t.qPoor : t.gold;
     final last = c.lastSyncedAt;
     final title = error
-        ? 'Nothing is reading you right now'
+        ? (c.tracksBody
+              ? 'Nothing is reading you right now'
+              : kRingAwayTitle)
+        : !c.tracksBody
+        ? 'Your ring has not synced today'
         : last == null
         ? 'Today is missing'
         : 'Today is missing ${staleGapLabel(DateTime.now().difference(last))}';
@@ -757,8 +762,15 @@ class RingStaleBanner extends StatelessWidget {
         (error
             ? (last == null
                   ? 'Your ring is out of reach.'
-                  : 'Numbers are from ${_clock(last)}.')
-            : 'The ring has data it hasn\'t handed over.');
+                  : c.tracksBody
+                  ? 'Numbers are from ${_clock(last)}.'
+                  : 'Bring it near, then reconnect.')
+            : c.tracksBody
+            ? 'The ring has data it hasn\'t handed over.'
+            // Without a history there is nothing waiting on the ring.
+            : c.countsSteps
+            ? 'Sync to get today\'s steps.'
+            : 'Keep it near your phone while it syncs.');
     final action = error ? 'Reconnect' : 'Sync now';
     final busy = c.isConnecting || c.isSyncing;
 
@@ -767,7 +779,8 @@ class RingStaleBanner extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.fromLTRB(13, 10, 13, 10),
         decoration: BoxDecoration(
-          color: tone.withValues(alpha: 0.09),
+          // Solid: on Home it floats over the page.
+          color: Color.alphaBlend(tone.withValues(alpha: 0.09), t.bg),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: tone.withValues(alpha: 0.38)),
         ),

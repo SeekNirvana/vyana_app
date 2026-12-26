@@ -183,6 +183,29 @@ void main() {
     });
   });
 
+  test('v1.1.9 gains voice notes, and keeps its ECGs', () async {
+    await makeOldDatabase(
+      13,
+      drop: ['voice_notes'],
+      then: [
+        'INSERT INTO ecg_recordings (id, captured_at, duration_ms, '
+            'sample_rate_hz, sample_count, raw_samples_json, '
+            'filtered_samples_json, created_at) VALUES '
+            "('e1', 0, 1, 250, 1, '[1]', '[1]', 0)",
+      ],
+    );
+    final db = await reopen();
+    expect(await db.countEcgRecordings(), 1);
+    await db.insertVoiceNote(
+      id: 'v1',
+      recordedAt: DateTime(2026, 12, 20),
+      durationMs: 1000,
+      fileName: 'a.wav',
+      source: 'hold',
+    );
+    expect((await db.allVoiceNotes()).single.fileName, 'a.wav');
+  });
+
   group('a current database is left alone', () {
     test('a fresh install has every column', () async {
       final db = VyanaDatabase(NativeDatabase.memory());

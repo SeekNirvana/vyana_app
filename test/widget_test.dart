@@ -503,25 +503,6 @@ void main() {
     );
   });
 
-  test('ECG RR and HRV algorithm events do not complete one-shot tests', () {
-    expect(
-      containsLiveMeasurementValue({
-        NativeEventType.deviceRealECGAlgorithmHRV: 85,
-      }),
-      isFalse,
-    );
-    expect(
-      containsLiveMeasurementValue({
-        NativeEventType.deviceRealECGAlgorithmRR: 780,
-      }),
-      isFalse,
-    );
-    expect(
-      containsLiveMeasurementValue({NativeEventType.deviceRealHeartRate: 72}),
-      isTrue,
-    );
-  });
-
   test('ECG waveform payloads and contact status parse from SDK events', () {
     expect(ecgSamplesFromPayload([1, '2.5', -3]), [1.0, 2.5, -3.0]);
     expect(

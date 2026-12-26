@@ -67,4 +67,21 @@ void main() {
       expect(p.value, inInclusiveRange(kGlucoseMin, kGlucoseMax)); // never a 0 "no contact" reading
     }
   });
+
+  test('the average shows while today has no score', () {
+    String line(MetricsRange range, {int? score, int? average}) =>
+        readinessAverageLine(range, score: score, average: average);
+    expect(line(MetricsRange.week, average: 74),
+        'Weekly average 74 · no read for today');
+    expect(line(MetricsRange.month, average: 74),
+        '30-day average 74 · no read for today');
+    expect(line(MetricsRange.quarter, average: 74),
+        '90-day average 74 · no read for today');
+    expect(line(MetricsRange.week), 'No weekly average yet');
+    expect(line(MetricsRange.month, score: 70), 'No 30-day average yet');
+    expect(line(MetricsRange.week, score: 76, average: 72),
+        '+4 vs your weekly average');
+    expect(line(MetricsRange.week, score: 70, average: 72),
+        '−2 vs your weekly average');
+  });
 }
