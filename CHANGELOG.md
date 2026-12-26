@@ -1,5 +1,153 @@
 # Changelog
 
+## v1.2.0 — 2026-12-26 · The SVARA ring, and switching rings starts clean
+
+**TL;DR**
+
+- **SVARA:** Vyana works with a second ring. Hold it and speak: Nova answers
+  if she is set up, otherwise it is kept as a voice note. It also takes your
+  heart rate and blood oxygen, and a sync brings your sleep, HRV, stress and
+  steps. It has no ECG.
+- **PRANA reconnects sooner:** Vyana now connects to your saved ring
+  directly, and scans only if that fails.
+- **Switching rings:** pairing a different ring clears everything the last
+  one recorded, ECGs and voice notes included, so one history never mixes two
+  rings. Vyana warns first and offers to export them. Your journal, meals, cycle,
+  plans, chats and practices stay. The same ring again clears nothing.
+- **Nova runs on a new engine**, and the app is a third smaller to download.
+  On Android she now needs Android 11 or newer to run on the phone; older
+  phones can still use an AI server you set up.
+- **Backups:** restoring one made with another ring brings back your own
+  entries and leaves that ring's readings out.
+
+### Added
+
+- One scan finds PRANA and SVARA, and says which is which.
+- A sync brings up to seven days from a SVARA: sleep with its stages, HRV,
+  stress, heart rate, blood oxygen and steps, also from when the phone was
+  away. Readiness, baselines and patterns work with it as they do with a PRANA.
+- Stress from a SVARA is the ring's own figure, not one worked out from HRV.
+- With a SVARA, sleep of less than an hour, apart from any other, is left out:
+  it is more often sitting still.
+- When a SVARA does not answer a sync, Vyana asks again after a minute, up to
+  three times.
+- Screens show only what the paired ring can do. A SVARA has no ECG, and
+  its HRV comes with a sync, not from a test. One that keeps no sleep or HRV
+  has heart rate and blood oxygen in Check vitals, Measurements, Metrics,
+  practices and exports, with its steps. It has no readiness, sleep, stress,
+  baselines or health alerts, and Nova is told so.
+- Home has one layout for both rings: today's read, three cards, your day and
+  a practice. With a ring that keeps no sleep or HRV the read says what was
+  checked and when, and the cards are heart rate, blood oxygen and steps.
+- Readings such a ring sends by itself are kept as they arrive, so the phone
+  has to be near. Metrics says that sleep and HRV are not available from it.
+- Hold to talk with the phone's mic, for a SVARA that sends no sound. Vyana
+  has to be open on the screen.
+- You › Hold to talk leads to voice notes and the recordings on the ring, and
+  You › Export your journal can export every voice note.
+- Voice notes, in the Journal: play, transcribe on the phone, share, delete.
+  They are in backups with their sound.
+- Recordings a SVARA made by itself can be moved to the phone. The ring
+  deletes each one only after it is saved.
+- What a SVARA measures, from the moment it is paired. What the ring recorded
+  before that is left out, because it cannot be erased from the ring.
+- Help with pairing in Bluetooth settings, and a way to remove a SVARA that is
+  lost.
+- One warning before a different ring takes the last one's place, with
+  Export first. Nothing is cleared until the new ring has connected and said
+  which ring it is, and it is cleared before the first sync. If the app is
+  closed partway, it finishes on the next launch.
+- When Vyana cannot tell whether a ring, or a backup made before this
+  version, is the one you use, it asks.
+- Backups say which ring made the readings in them.
+
+### Fixed
+
+- A reading could stay on "Measuring…" when the ring did not answer. It now ends
+  after 30 seconds at the latest, or 65 for blood oxygen, for HRV, and with a
+  SVARA, which take longer. That counts from the tap, and Cancel stops it, and
+  Check vitals too.
+- A stray touch on a new reading started another one and lost the result. The
+  result now stays until the next reading has started on the ring, and "Take
+  another reading" starts it.
+- "New reading" could show a different number from "Latest". Vyana took the first
+  number the ring sent; it now waits for the final one, shows what the ring
+  saved, and lists each reading once.
+- Metrics said "No weekly average yet" on a day without a readiness score, even
+  when there was an average. It now shows the average and says that there is no
+  read for today; the same for 30 and 90 days.
+- The welcome tour now says to charge the ring every few days, not roughly once
+  a week.
+- Reconnecting to a saved PRANA by its address failed every time, so each
+  reconnect waited for a scan. It uses a new call in vyana_sdk 3.1.0, with the
+  scan kept as the fallback.
+- A PRANA beside the phone was often missing from the pairing list: it sends
+  its signal only once every 3 seconds. Vyana now looks for 15 seconds
+  instead of 8.
+- After unpairing a ring on Android, the ongoing notification could keep that
+  ring's name and readings, and background syncs and alerts stayed off for the
+  next ring until Vyana was restarted.
+- The pairing screen kept saying "Bluetooth is off" after it was turned on. It
+  now starts looking by itself.
+- After Check vitals, a vital's own screen could show the last reading of
+  another one as its new reading, such as blood oxygen under heart rate.
+- Naming a PRANA added the last four characters of its address again each
+  time, as in "alpha 0C4A 0C4A".
+- A PRANA leaves for a few seconds after it is named, so turning on automatic
+  monitoring at the end of setup could fail. Vyana now asks again when the
+  ring is back.
+- Sleep the ring gave no stage is drawn as unstaged, not as light sleep.
+- Spot readings, personal baselines, sleep corrections and heart rate inside
+  past practices no longer carry over from one ring to the next.
+- A sync still running when a ring is unpaired can no longer save that ring
+  again.
+- The README no longer says nothing ever leaves the phone (Nova can use an AI
+  server you set up), and gives the right size for Nova's model.
+- Vyana no longer freezes while Nova's voice is loaded or prepared. On Android
+  a long sentence could end with the offer to close the app. Stopping her works
+  while she is still preparing, and on iPhone she starts after the first
+  sentence instead of the whole reply.
+- Nova pauses less between sentences: the next one is prepared while she
+  speaks, and on Android she prepares it faster.
+
+### Changed
+
+- **Stress is no longer a test, on either ring.** It describes a stretch of
+  time, so it is gone from Measurements and from Check vitals. PRANA's is
+  worked out from your HRV, and a figure from the ring no longer replaces it
+  until the next sync.
+- **Check vitals is shorter with a PRANA:** heart rate, blood oxygen, blood
+  pressure and temperature. The ring takes HRV and glucose by itself and a sync
+  brings them. You can still measure each in Metrics.
+- **Nova's engine is flutter_edge_ai**, which replaces flutter_gemma, no longer
+  maintained. The model already on your phone is kept: nothing downloads again.
+  Gemma now runs at full precision on the phone's graphics chip, because at
+  half precision it can copy numbers wrongly from a long prompt. On Android it
+  needs Android 11 or newer; on an older phone Vyana says so and offers the
+  server setup instead. Vyana itself still runs on Android 8.
+- Every other package is up to date, except four held back on purpose:
+  reown_appkit 1.6 (a new licence), flutter_local_notifications 23 (a newer
+  Android toolchain), Riverpod 3 (it changes when screens refresh) and
+  cupertino_icons 2. go_router was not used and is gone.
+- vyana_sdk 3.1.0, which speaks to both rings and runs only one at a time.
+- Ring setup is the same two steps for every ring: its name, and keeping
+  Vyana running (Android only). A ring that can measure on its own starts
+  doing so. How often it does, and erasing what a PRANA still holds, are in
+  You › Ring data.
+
+### Known
+
+- Tried on one SVARA with one Android phone and one iPhone: pairing, Check
+  vitals, its history with sleep, and holding it to talk. With a PRANA:
+  finding it, pairing, its history, naming it, and coming back by itself
+  after it was gone. On the iPhone also switching between the two, both ways,
+  and the new readings with each ring. Not tried yet: those readings and the
+  switch on Android, exporting before a switch, and a SVARA that sends sound.
+- Syncing a SVARA takes 12 to 19 seconds on iPhone, against about 3 on Android.
+  Its step counts have not been compared between the two.
+- A SVARA's HRV may be on another scale than a PRANA's. Compare it with
+  itself, not with figures from another device.
+
 ## v1.1.9 — 2026-12-22 · Android finds the ring, and setup says to keep it charging
 
 **TL;DR**
