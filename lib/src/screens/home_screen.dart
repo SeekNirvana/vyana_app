@@ -1046,17 +1046,13 @@ class _FirstSyncBackupCard extends ConsumerWidget {
                     style: VyanaType.label.copyWith(color: t.textSec),
                   ),
                 ),
-                TextButton(
+                BackUpNowButton(
                   onPressed: () async {
                     final attempt = await runBackupFlow(context, ref);
                     if (attempt == null) return;
                     await _answer(ref);
                     if (context.mounted) showBackupOutcome(context, attempt);
                   },
-                  child: Text(
-                    'Back up now',
-                    style: VyanaType.label.copyWith(color: t.green),
-                  ),
                 ),
               ],
             ),

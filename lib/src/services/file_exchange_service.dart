@@ -127,8 +127,16 @@ class FileExchangeService {
   /// Letting any file through and checking it afterwards is the kinder
   /// failure: the reader already tells a file that is not a Vyana backup
   /// from a wrong passphrase, and says so.
+  ///
+  /// On Android through [BackupFolder]'s channel: the plugin there reads the
+  /// whole file into memory to hand over bytes nobody asked for, and a backup
+  /// with recordings in it does not fit.
   Future<File?> askForFile() async {
     try {
+      if (!kIsWeb && Platform.isAndroid) {
+        final path = await BackupFolder._channel.invokeMethod<String>('open');
+        return path == null ? null : File(path);
+      }
       final picked = await openFile();
       if (picked == null) return null;
       return File(picked.path);
@@ -222,16 +230,17 @@ class BackupFolder {
         .toList();
   }
 
-  Future<void> write(String name, Uint8List bytes) async {
+  /// Copies [file] into the folder as [name]. By its path: a backup with
+  /// recordings in it is too large to hand over in memory.
+  Future<void> write(String name, File file) async {
     if (_viaChannel) {
       await _channel.invokeMethod<bool>(
         'write',
-        {'folder': handle, 'name': name, 'bytes': bytes},
+        {'folder': handle, 'name': name, 'path': file.path},
       );
       return;
     }
-    await File('$handle${Platform.pathSeparator}$name')
-        .writeAsBytes(bytes, flush: true);
+    await file.copy('$handle${Platform.pathSeparator}$name');
   }
 
   Future<void> delete(String name) async {

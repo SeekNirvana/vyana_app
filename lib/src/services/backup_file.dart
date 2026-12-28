@@ -29,6 +29,11 @@
 /// reusing one with the same key is the way AES-GCM is broken. Their names
 /// live in the encrypted manifest, not in the plaintext header.
 ///
+/// Voice notes are attached the same way, and half an hour from a ring is
+/// 58 MB. So a backup is written to disk and read from it one file at a
+/// time, never held whole, and on an isolate of its own: the cipher would
+/// otherwise stop the screen for seconds.
+///
 /// The header is readable without the passphrase on purpose. A backup from
 /// a newer Vyana has to be able to say "Update Vyana first" rather than
 /// "wrong passphrase", and that judgement cannot wait until after a
@@ -48,10 +53,13 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 /// The format this build writes.
 ///
@@ -122,9 +130,6 @@ class BackupException implements Exception {
   String toString() => 'BackupException(${failure.name}): $message';
 }
 
-/// Reads a file's bytes, one at a time, when the backup is written.
-typedef BackupFileReader = Future<List<int>> Function();
-
 /// What came out of a backup: the record, and the files that go with it.
 @immutable
 class BackupContents {
@@ -132,9 +137,9 @@ class BackupContents {
 
   final Map<String, Object?> payload;
 
-  /// File name to bytes — meal photos, which unlike the model and the
-  /// voice do not download again.
-  final Map<String, Uint8List> files;
+  /// What each file was called, and where it was unpacked — meal photos and
+  /// voice notes, which unlike the model and the voice do not download again.
+  final Map<String, File> files;
 }
 
 /// What a backup says about itself before it is opened.
@@ -246,185 +251,277 @@ Uint8List _bytes(Object? value) {
   }
 }
 
-/// Turns [payload] into the bytes of a backup file.
+/// Writes [payload] and [files] to [to] as a backup.
 ///
 /// [payload] is the whole of what is being kept — the vault's rows plus
 /// profile and settings. Models, the voice and caches are left out on
 /// purpose: they are large, they are not the user's, and they download
 /// again.
-Future<Uint8List> writeBackup({
+///
+/// When this throws, [to] may hold part of a backup and is the caller's to
+/// remove.
+Future<void> writeBackup({
+  required File to,
   required Map<String, Object?> payload,
   required String passphrase,
   required String appVersion,
-  Map<String, BackupFileReader> files = const {},
+  Map<String, File> files = const {},
   DateTime? createdAt,
   Random? random,
-}) async {
+}) {
   if (passphrase.isEmpty) {
     throw const BackupException(
       BackupFailure.wrongPassphrase,
       'a backup needs a passphrase',
     );
   }
+  final when = createdAt ?? DateTime.now();
+  return Isolate.run(
+    () => _write(to, payload, passphrase, appVersion, files, when, random),
+  );
+}
 
+Future<void> _write(
+  File to,
+  Map<String, Object?> payload,
+  String passphrase,
+  String appVersion,
+  Map<String, File> files,
+  DateTime createdAt,
+  Random? random,
+) async {
   final rng = random ?? Random.secure();
   Uint8List bytes(int length) =>
       Uint8List.fromList(List<int>.generate(length, (_) => rng.nextInt(256)));
 
-  final salt = bytes(16);
-  final nonce = bytes(12);
-  final names = files.keys.toList();
-
   final header = BackupHeader(
     version: kBackupFormatVersion,
-    createdAt: createdAt ?? DateTime.now(),
+    createdAt: createdAt,
     appVersion: appVersion,
-    salt: salt,
-    nonce: nonce,
+    salt: bytes(16),
+    nonce: bytes(12),
     memoryKb: kBackupKdfMemoryKb,
     iterations: kBackupKdfIterations,
     parallelism: kBackupKdfParallelism,
-    attachments: names.length,
+    attachments: files.length,
   );
 
   final key = await _deriveKey(passphrase, header);
   final aes = AesGcm.with256bits();
 
-  // The manifest travels inside the encrypted body, so the plaintext
-  // header never carries a file name.
-  final body = <String, Object?>{...payload, 'files': names};
-  final box = await aes.encrypt(
-    utf8.encode(jsonEncode(body)),
-    secretKey: key,
-    nonce: nonce,
-  );
+  final out = to.openSync(mode: FileMode.write);
+  try {
+    out.writeStringSync(jsonEncode(header.toJson()));
+    out.writeByteSync(0x0a);
 
-  final out = <int>[
-    ...utf8.encode(jsonEncode(header.toJson())),
-    0x0a,
-    ...utf8.encode(base64Encode([...box.cipherText, ...box.mac.bytes])),
-  ];
-
-  // One file at a time: read, encrypt, append, let it go. A long history
-  // of meal photos must not need all of them in memory at once.
-  for (final name in names) {
-    final fileNonce = bytes(12);
-    final content = await files[name]!();
-    final sealed = await aes.encrypt(
-      content,
+    // The manifest travels inside the encrypted body, so the plaintext
+    // header never carries a file name.
+    final body = <String, Object?>{...payload, 'files': files.keys.toList()};
+    final box = await aes.encrypt(
+      utf8.encode(jsonEncode(body)),
       secretKey: key,
-      nonce: fileNonce,
+      nonce: header.nonce,
     );
-    out
-      ..add(0x0a)
-      ..addAll(utf8.encode(base64Encode(
-        [...fileNonce, ...sealed.cipherText, ...sealed.mac.bytes],
-      )));
-  }
+    _writeBase64(out, [box.cipherText, box.mac.bytes]);
 
-  return Uint8List.fromList(out);
+    // One file at a time: read, encrypt, write, let it go.
+    for (final file in files.values) {
+      final nonce = bytes(12);
+      final sealed = await aes.encrypt(
+        file.readAsBytesSync(),
+        secretKey: key,
+        nonce: nonce,
+      );
+      out.writeByteSync(0x0a);
+      _writeBase64(out, [nonce, sealed.cipherText, sealed.mac.bytes]);
+    }
+    out.flushSync();
+  } finally {
+    out.closeSync();
+  }
 }
 
 /// Opens a backup, or says precisely why it could not.
+///
+/// Every file in it is decrypted into [into] before this returns, so a
+/// damaged one is found while nothing on the phone has been replaced. What is
+/// in there is readable: the caller removes it when it is done.
 Future<BackupContents> openBackup({
-  required List<int> bytes,
+  required File file,
   required String passphrase,
-}) async {
-  final header = readBackupHeader(bytes);
-  if (!header.isReadable) {
-    throw const BackupException(BackupFailure.tooNew);
-  }
-  if (header.salt.isEmpty || header.nonce.isEmpty) {
-    throw const BackupException(BackupFailure.damaged, 'no salt or nonce');
-  }
+  required Directory into,
+}) =>
+    Isolate.run(() => _read(file, passphrase, into));
 
-  final lines = _lines(bytes);
-  if (lines.length < 2) {
-    throw const BackupException(BackupFailure.damaged, 'no body');
-  }
-
-  final key = await _deriveKey(passphrase, header);
-  final aes = AesGcm.with256bits();
-
-  final plain = await _open(
-    aes: aes,
-    key: key,
-    nonce: header.nonce,
-    raw: _base64(lines[1], 'body'),
-    // The body is the first thing decrypted, so a wrong passphrase shows
-    // up here — which is where it should be reported from.
-    blameThePassphrase: true,
-  );
-
-  final Map<String, Object?> payload;
+Future<BackupContents> _read(
+  File file,
+  String passphrase,
+  Directory into,
+) async {
+  final input = file.openSync();
   try {
-    final decoded = jsonDecode(utf8.decode(plain));
-    if (decoded is! Map) {
-      throw const BackupException(BackupFailure.damaged, 'payload not a map');
+    final lines = _lines(input);
+    if (lines.isEmpty || lines.first.length > _kLongestHeader) {
+      throw const BackupException(BackupFailure.notABackup, 'no header line');
     }
-    payload = Map<String, Object?>.from(decoded);
-  } on BackupException {
-    rethrow;
-  } on Object catch (error) {
-    throw BackupException(BackupFailure.damaged, '$error');
-  }
+    input.setPositionSync(0);
+    final header = readBackupHeader(input.readSync(lines.first.length + 1));
+    if (!header.isReadable) {
+      throw const BackupException(BackupFailure.tooNew);
+    }
+    if (header.salt.isEmpty || header.nonce.isEmpty) {
+      throw const BackupException(BackupFailure.damaged, 'no salt or nonce');
+    }
+    if (lines.length < 2) {
+      throw const BackupException(BackupFailure.damaged, 'no body');
+    }
 
-  final manifest = payload['files'];
-  final names = manifest is List ? manifest.whereType<String>().toList() : [];
-  if (names.length != header.attachments || lines.length - 2 < names.length) {
-    throw const BackupException(
-      BackupFailure.damaged,
-      'the file list and the files do not agree',
+    final key = await _deriveKey(passphrase, header);
+    final aes = AesGcm.with256bits();
+
+    final plain = await _open(
+      aes: aes,
+      key: key,
+      nonce: header.nonce,
+      raw: _readBase64(input, lines[1], 'body'),
+      // The body is the first thing decrypted, so a wrong passphrase shows
+      // up here — which is where it should be reported from.
+      blameThePassphrase: true,
     );
-  }
 
-  final files = <String, Uint8List>{};
-  for (var i = 0; i < names.length; i++) {
-    final raw = _base64(lines[2 + i], 'attachment ${i + 1}');
-    if (raw.length <= 28) {
-      throw const BackupException(BackupFailure.damaged, 'attachment too short');
+    final Map<String, Object?> payload;
+    try {
+      final decoded = jsonDecode(utf8.decode(plain));
+      if (decoded is! Map) {
+        throw const BackupException(BackupFailure.damaged, 'payload not a map');
+      }
+      payload = Map<String, Object?>.from(decoded);
+    } on BackupException {
+      rethrow;
+    } on Object catch (error) {
+      throw BackupException(BackupFailure.damaged, '$error');
     }
-    files[names[i]] = Uint8List.fromList(
-      await _open(
+
+    final manifest = payload['files'];
+    final names =
+        manifest is List ? manifest.whereType<String>().toList() : <String>[];
+    if (names.length != header.attachments || lines.length - 2 < names.length) {
+      throw const BackupException(
+        BackupFailure.damaged,
+        'the file list and the files do not agree',
+      );
+    }
+
+    if (names.isNotEmpty) into.createSync(recursive: true);
+    final files = <String, File>{};
+    for (var i = 0; i < names.length; i++) {
+      final raw = _readBase64(input, lines[2 + i], 'attachment ${i + 1}');
+      if (raw.length <= 28) {
+        throw const BackupException(
+          BackupFailure.damaged,
+          'attachment too short',
+        );
+      }
+      final content = await _open(
         aes: aes,
         key: key,
-        nonce: raw.sublist(0, 12),
-        raw: raw.sublist(12),
+        nonce: Uint8List.sublistView(raw, 0, 12),
+        raw: Uint8List.sublistView(raw, 12),
         blameThePassphrase: false,
-      ),
-    );
+      );
+      // By number: a name out of a file never decides where one is written.
+      files[names[i]] = File(p.join(into.path, '$i'))
+        ..writeAsBytesSync(content);
+    }
+    return BackupContents(payload: payload, files: files);
+  } finally {
+    input.closeSync();
   }
-
-  return BackupContents(payload: payload, files: files);
 }
 
-/// Splits on newlines without decoding the whole file as text first.
-List<List<int>> _lines(List<int> bytes) {
-  final out = <List<int>>[];
+/// Longer than any header, and far shorter than a film picked by mistake.
+const int _kLongestHeader = 1 << 16;
+
+/// How much of a file is in hand while it is read or written as text.
+const int _kChunk = 1 << 18;
+
+/// Where a line begins, and how long it is without its line break.
+typedef _Line = ({int start, int length});
+
+List<_Line> _lines(RandomAccessFile input) {
+  final out = <_Line>[];
+  final chunk = Uint8List(_kChunk);
   var start = 0;
-  for (var i = 0; i < bytes.length; i++) {
-    if (bytes[i] == 0x0a) {
-      out.add(bytes.sublist(start, i));
-      start = i + 1;
+  var read = 0;
+  input.setPositionSync(0);
+  for (var n = input.readIntoSync(chunk); n > 0;) {
+    for (var at = chunk.indexOf(0x0a);
+        at >= 0 && at < n;
+        at = chunk.indexOf(0x0a, at + 1)) {
+      out.add((start: start, length: read + at - start));
+      start = read + at + 1;
     }
+    read += n;
+    n = input.readIntoSync(chunk);
   }
-  if (start < bytes.length) out.add(bytes.sublist(start));
+  if (start < read) out.add((start: start, length: read - start));
   return out;
 }
 
-List<int> _base64(List<int> line, String what) {
+void _writeBase64(RandomAccessFile out, List<List<int>> parts) {
+  final encoder =
+      base64.encoder.startChunkedConversion(_Each(out.writeStringSync));
+  for (final part in parts) {
+    for (var at = 0; at < part.length; at += _kChunk) {
+      encoder.addSlice(part, at, min(at + _kChunk, part.length), false);
+    }
+  }
+  encoder.close();
+}
+
+Uint8List _readBase64(RandomAccessFile input, _Line line, String what) {
+  final out = Uint8List((line.length + 3) ~/ 4 * 3);
+  var filled = 0;
+  final decoder = base64.decoder.startChunkedConversion(
+    _Each<List<int>>((part) {
+      out.setAll(filled, part);
+      filled += part.length;
+    }),
+  );
   try {
-    return base64Decode(utf8.decode(line).trim());
+    input.setPositionSync(line.start);
+    for (var left = line.length; left > 0;) {
+      final chunk = input.readSync(min(left, _kChunk));
+      if (chunk.isEmpty) throw const FormatException('the file ended');
+      left -= chunk.length;
+      final text = String.fromCharCodes(chunk);
+      decoder.add(left == 0 ? text.trimRight() : text);
+    }
+    decoder.close();
   } on Object {
     throw BackupException(BackupFailure.damaged, '$what is not base64');
   }
+  return Uint8List.sublistView(out, 0, filled);
+}
+
+/// Hands on each piece as it comes.
+class _Each<T> implements Sink<T> {
+  const _Each(this._take);
+
+  final void Function(T) _take;
+
+  @override
+  void add(T data) => _take(data);
+
+  @override
+  void close() {}
 }
 
 Future<List<int>> _open({
   required AesGcm aes,
   required SecretKey key,
   required List<int> nonce,
-  required List<int> raw,
+  required Uint8List raw,
   required bool blameThePassphrase,
 }) async {
   if (raw.length <= 16) {
@@ -433,7 +530,7 @@ Future<List<int>> _open({
   try {
     return await aes.decrypt(
       SecretBox(
-        raw.sublist(0, raw.length - 16),
+        Uint8List.sublistView(raw, 0, raw.length - 16),
         nonce: nonce,
         mac: Mac(raw.sublist(raw.length - 16)),
       ),

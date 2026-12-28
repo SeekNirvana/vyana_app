@@ -1,5 +1,47 @@
 # Changelog
 
+## v1.2.1 — 2026-12-28 · Recordings made on the ring, and a player for them
+
+**TL;DR**
+
+- **Recordings on the ring:** a SVARA that records by itself now shows its
+  recordings in Voice notes, also when it sends no sound while you hold it.
+  Tap the ring four times to start one, and four times to end it.
+- **A player for voice notes:** drag to any point, jump ten seconds, and pause
+  without losing your place.
+- **Background switch:** Keep collecting in the background works again for
+  anyone who turned it off while setting up a ring.
+
+### Added
+
+- Voice notes says when the ring is recording and how many recordings it
+  holds, and can stop one. Nothing is copied or deleted until you ask.
+- Copy a recording and keep it on the ring, or move them all to the phone. The
+  ring deletes each one only after it is saved.
+- The player shows the time played and the length. Each note keeps its place
+  until you leave the screen.
+
+### Changed
+
+- Transcribe is for notes of up to five minutes for now. Longer ones say so,
+  and play and share as before.
+
+### Fixed
+
+- A backup with a long recording in it could run out of memory. Backups are now
+  written and restored one file at a time, away from the screen. Recordings stay
+  in full quality; half an hour adds about 77 MB. Older backups still open.
+- An iPhone could not turn speech into words, in voice notes, the journal or
+  with Nova. The code for it was missing from the app.
+- Pairing or unpairing a SVARA restarted Vyana on Android, so setup never
+  opened: no name to choose, and nothing about the background service. Setup now
+  also opens if you go back during the first sync.
+- A weekly backup on Android that fails partway no longer leaves half a file in
+  your folder.
+- Turning Always-on service off during ring setup locked Keep collecting in the
+  background in Ring data. It can be turned on again, and asks for notifications
+  if they are off (#14).
+
 ## v1.2.0 — 2026-12-26 · The SVARA ring, and switching rings starts clean
 
 **TL;DR**

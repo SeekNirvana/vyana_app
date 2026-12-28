@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vyana/src/services/file_exchange_service.dart';
@@ -12,8 +11,12 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final folder = BackupFolder(dir.path);
     expect(await folder.reachable(), isTrue);
-    await folder.write('a.vyana', Uint8List.fromList([1, 2, 3]));
+    final made = await Directory.systemTemp.createTemp('vyana_made');
+    addTearDown(() => made.delete(recursive: true));
+    final backup = File('${made.path}/b')..writeAsBytesSync([1, 2, 3]);
+    await folder.write('a.vyana', backup);
     expect(await folder.list(), ['a.vyana']);
+    expect(File('${dir.path}/a.vyana').readAsBytesSync(), [1, 2, 3]);
     await folder.delete('a.vyana');
     expect(await folder.list(), isEmpty);
   });

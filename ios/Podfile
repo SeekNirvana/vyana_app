@@ -47,6 +47,23 @@ target 'Runner' do
 end
 
 post_install do |installer|
+  # Dart looks up whisper's two functions by name while the app runs. The pods
+  # are linked statically and nothing in the app itself refers to them, so the
+  # linker left them out and Transcribe failed on every iPhone. `-u` keeps
+  # them, and the strip style keeps their names in an archive.
+  installer.aggregate_targets.each do |target|
+    next unless target.name == 'Pods-Runner'
+    target.user_build_configurations.each_key do |configuration|
+      path = target.xcconfig_path(configuration)
+      settings = File.read(path)
+      next if settings.include?('-Wl,-u,_request')
+      settings = settings.sub(/^OTHER_LDFLAGS = .*$/) do |flags|
+        "#{flags} -Wl,-u,_request -Wl,-u,_free_string"
+      end
+      File.write(path, "#{settings.chomp}\nSTRIP_STYLE = non-global\n")
+    end
+  end
+
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
     # whisper_ggml_plus pins IPHONEOS_DEPLOYMENT_TARGET = 12.0 in its

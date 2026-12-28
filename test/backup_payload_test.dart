@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
@@ -211,7 +210,7 @@ void main() {
       final files =
           await collectMealPhotos(db: db, mealPhotosPath: temp.path);
       expect(files.keys, ['meal_1.jpg']);
-      expect(await files['meal_1.jpg']!(), hasLength(512));
+      expect(files['meal_1.jpg']!.lengthSync(), 512);
 
       // A different phone: the old absolute path does not exist there, and
       // the photo lands in that phone's own folder under the same name —
@@ -219,7 +218,7 @@ void main() {
       final elsewhere =
           await Directory.systemTemp.createTemp('vyana_photos_other');
       final written = await restoreMealPhotos(
-        files: {'meal_1.jpg': Uint8List.fromList(List<int>.filled(512, 3))},
+        files: files,
         mealPhotosPath: elsewhere.path,
       );
       expect(written, 1);

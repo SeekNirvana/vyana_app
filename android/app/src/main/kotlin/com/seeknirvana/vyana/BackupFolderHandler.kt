@@ -10,6 +10,7 @@ import android.provider.DocumentsContract
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -37,7 +38,26 @@ class BackupFolderHandler(private val activity: Activity) {
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         if (call.method == "pick") {
-            pick(result)
+            ask(
+                result,
+                PICK_REQUEST,
+                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+            )
+            return
+        }
+        if (call.method == "open") {
+            // Any file: a phone knows no type for .vyana.
+            ask(
+                result,
+                OPEN_REQUEST,
+                Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+            )
             return
         }
         val folder = call.argument<String>("folder")
@@ -51,11 +71,11 @@ class BackupFolderHandler(private val activity: Activity) {
             "list" -> background(result) { list(tree) }
             "write" -> {
                 val name = call.argument<String>("name")
-                val bytes = call.argument<ByteArray>("bytes")
-                if (name.isNullOrEmpty() || bytes == null) {
-                    result.error("bad_args", "No name or bytes", null)
+                val path = call.argument<String>("path")
+                if (name.isNullOrEmpty() || path.isNullOrEmpty()) {
+                    result.error("bad_args", "No name or file", null)
                 } else {
-                    background(result) { write(tree, name, bytes) }
+                    background(result) { write(tree, name, File(path)) }
                 }
             }
             "delete" -> {
@@ -81,19 +101,14 @@ class BackupFolderHandler(private val activity: Activity) {
         }
     }
 
-    private fun pick(result: MethodChannel.Result) {
+    private fun ask(result: MethodChannel.Result, request: Int, intent: Intent) {
         if (pendingPick != null) {
-            result.error("busy", "A folder is already being chosen", null)
+            result.error("busy", "Something is already being chosen", null)
             return
         }
         pendingPick = result
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-        )
         try {
-            activity.startActivityForResult(intent, PICK_REQUEST)
+            activity.startActivityForResult(intent, request)
         } catch (error: ActivityNotFoundException) {
             pendingPick = null
             result.success(null)
@@ -102,12 +117,16 @@ class BackupFolderHandler(private val activity: Activity) {
 
     /** Returns true when [requestCode] was this handler's. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != PICK_REQUEST) return false
+        if (requestCode != PICK_REQUEST && requestCode != OPEN_REQUEST) return false
         val result = pendingPick ?: return true
         pendingPick = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(null)
+            return true
+        }
+        if (requestCode == OPEN_REQUEST) {
+            background(result) { copyIn(uri) }
             return true
         }
         try {
@@ -124,6 +143,18 @@ class BackupFolderHandler(private val activity: Activity) {
         }
         result.success(uri.toString())
         return true
+    }
+
+    /**
+     * A chosen backup as a file of the app's own, copied piece by piece. The
+     * next one takes its place, and it stays as locked as it was.
+     */
+    private fun copyIn(uri: Uri): String {
+        val file = File(activity.cacheDir, "chosen-backup.vyana")
+        activity.contentResolver.openInputStream(uri)?.use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        } ?: throw IllegalStateException("The file could not be opened")
+        return file.path
     }
 
     private fun reachable(tree: Uri): Boolean {
@@ -168,7 +199,7 @@ class BackupFolderHandler(private val activity: Activity) {
 
     private fun list(tree: Uri): List<String> = children(tree).keys.toList()
 
-    private fun write(tree: Uri, name: String, bytes: ByteArray): Boolean {
+    private fun write(tree: Uri, name: String, file: File): Boolean {
         val resolver = activity.contentResolver
         val existing = children(tree)[name]
         val target = if (existing != null) {
@@ -185,8 +216,18 @@ class BackupFolderHandler(private val activity: Activity) {
             ) ?: throw IllegalStateException("The folder refused a new file")
         }
         // "wt": truncate, so a shorter file never keeps the tail of a longer one.
-        resolver.openOutputStream(target, "wt")?.use { it.write(bytes) }
-            ?: throw IllegalStateException("The file could not be opened")
+        try {
+            resolver.openOutputStream(target, "wt")?.use { output ->
+                file.inputStream().use { it.copyTo(output) }
+            } ?: throw IllegalStateException("The file could not be opened")
+        } catch (error: Exception) {
+            // Half a backup looks like a whole one in the folder, and would
+            // push out a good one when the oldest are removed.
+            if (existing == null) {
+                runCatching { DocumentsContract.deleteDocument(resolver, target) }
+            }
+            throw error
+        }
         return true
     }
 
@@ -207,5 +248,6 @@ class BackupFolderHandler(private val activity: Activity) {
     companion object {
         private const val CHANNEL = "vyana/backup_folder"
         private const val PICK_REQUEST = 2409
+        private const val OPEN_REQUEST = 2410
     }
 }

@@ -71,7 +71,18 @@ class RingVoiceController extends ChangeNotifier {
 
   /// The ring's connection as it was when hold to talk was last set up.
   int? _armedLink;
-  bool _hasRecovered = false;
+  Future<void>? _recovery;
+
+  /// Finds what an earlier run left, once, and before anything is written.
+  Future<void> _recoverOnce() => _recovery ??= _recover();
+
+  Future<void> _recover() async {
+    try {
+      await _notes.recover();
+    } on Object catch (error) {
+      debugPrint('[RingVoice] could not look for old recordings: $error');
+    }
+  }
   bool _disposed = false;
 
   RingQuestion? _question;
@@ -87,7 +98,7 @@ class RingVoiceController extends ChangeNotifier {
   /// Nova's chat is on screen, and takes questions itself.
   int openChats = 0;
 
-  /// Whether the paired ring has a mic.
+  /// Whether the paired ring sends what it hears while it is held.
   bool get hasMic => _hasVoice && _ring.hasMic;
   bool _hadMic = false;
   bool _couldHold = false;
@@ -103,11 +114,22 @@ class RingVoiceController extends ChangeNotifier {
   /// The ring is held and the phone listens.
   bool get usesPhoneMic => canHold && !_ring.hasMic;
 
+  /// Whether the ring makes recordings by itself and gives them out. It can do
+  /// so without sending what it hears during a hold.
   bool get keepsRecordings =>
-      hasMic && _ring.repo.capabilities.ringRecordings;
+      _hasVoice && _ring.repo.capabilities.ringRecordings;
+  bool _keptRecordings = false;
+  bool _couldReach = false;
+
+  /// The ring can be asked for its recordings now.
+  bool get canReachRecordings => _isConnected && keepsRecordings;
 
   /// Recordings on the ring, or null when it has not said.
   int? get recordingsOnRing => _onRing;
+
+  /// The ring was making a recording when it was last asked.
+  bool get isRingRecording => _ringRecords;
+  bool _ringRecords = false;
   bool get isMovingRecordings => _isMoving;
 
   bool get _isConnected => _hasVoice && _ring.isConnected && !_ring.ringOnHold;
@@ -127,9 +149,16 @@ class RingVoiceController extends ChangeNotifier {
   /// Follows the ring's connection and Nova's readiness.
   void refresh() {
     if (_disposed || !_ring.isReady) return;
-    if (hasMic != _hadMic || canHold != _couldHold) {
+    if (hasMic != _hadMic ||
+        canHold != _couldHold ||
+        keepsRecordings != _keptRecordings ||
+        canReachRecordings != _couldReach) {
       _hadMic = hasMic;
       _couldHold = canHold;
+      _keptRecordings = keepsRecordings;
+      _couldReach = canReachRecordings;
+      // It may have ended one while it was away.
+      if (!_couldReach) _ringRecords = false;
       _changed();
     }
     if (!_hasVoice) {
@@ -172,6 +201,7 @@ class RingVoiceController extends ChangeNotifier {
     _voice = null;
     _armedFor = null;
     _onRing = null;
+    _ringRecords = false;
     _changed();
   }
 
@@ -187,11 +217,8 @@ class RingVoiceController extends ChangeNotifier {
     }
     _isArming = true;
     try {
-      if (!_hasRecovered) {
-        // Before the first hold can be accepted, so nothing is being written.
-        _hasRecovered = true;
-        await _notes.recover();
-      }
+      // Before the first hold can be accepted, so nothing is being written.
+      await _recoverOnce();
       final destination = await _novaIsReady()
           ? SvaraVoiceDestination.assistant
           : SvaraVoiceDestination.voiceNote;
@@ -321,10 +348,7 @@ class RingVoiceController extends ChangeNotifier {
         return null;
       }
       if (!await _takeMic()) return null;
-      if (!_hasRecovered) {
-        _hasRecovered = true;
-        await _notes.recover();
-      }
+      await _recoverOnce();
       final at = DateTime.now();
       final path =
           '${await _notes.folder()}/phone-hold-${at.millisecondsSinceEpoch}.wav';
@@ -463,21 +487,63 @@ class RingVoiceController extends ChangeNotifier {
 
   // ── Recordings on the ring ────────────────────────────────────────────────
 
+  /// Asks the ring how many recordings it keeps and whether it is making one.
+  /// It copies nothing and deletes nothing.
   Future<void> loadRecordings() async {
     final voice = _voice;
-    if (voice == null || !_isConnected || !keepsRecordings || _isMoving) return;
+    if (voice == null ||
+        !canReachRecordings ||
+        _isMoving ||
+        _isCounting ||
+        _phoneHold != null ||
+        _isHeard) {
+      return;
+    }
+    _isCounting = true;
     try {
-      _onRing = (await voice.recordings()).count;
+      final now = await voice.recordings();
+      if (!identical(voice, _voice) || !_isConnected) return;
+      if (now.count == _onRing && now.isRecording == _ringRecords) return;
+      _onRing = now.count;
+      _ringRecords = now.isRecording;
+      debugPrint('RING_RECORDINGS count=$_onRing recording=$_ringRecords');
       _changed();
     } on Object catch (error) {
       debugPrint('[RingVoice] could not count recordings: $error');
+    } finally {
+      _isCounting = false;
     }
+  }
+
+  bool _isCounting = false;
+
+  /// Ends the recording the ring is making. The ring keeps it.
+  Future<void> stopRingRecording() async {
+    final voice = _voice;
+    if (voice == null || !canReachRecordings) {
+      _say('Connect your ring first.', success: false);
+      return;
+    }
+    try {
+      final stopped = await voice.stopRecording();
+      debugPrint('RING_RECORDINGS stop=$stopped');
+      _say(stopped
+          ? 'Stopped. The recording is on your ring.'
+          : 'Your ring was not recording.');
+    } on Object catch (error) {
+      debugPrint('[RingVoice] could not stop the recording: $error');
+      _say('Your ring did not stop. Tap it four times instead.',
+          success: false);
+    }
+    await loadRecordings();
   }
 
   /// Copies the ring's oldest recording and leaves it there. The ring gives
   /// out no other until that one is deleted.
   Future<void> copyOldest() => _bring((voice, directory) async {
+        final time = Stopwatch()..start();
         final file = await voice.downloadOldest(directory: directory);
+        _logTransfer(file, time);
         final added = await _keep(file);
         _say(
           added.isNew
@@ -491,17 +557,27 @@ class RingVoiceController extends ChangeNotifier {
   /// is complete on this phone.
   Future<void> moveAll() => _bring((voice, directory) async {
         var moved = 0;
+        final seen = <String>{};
         var left = (await voice.recordings()).count;
         while (left > 0 && !_disposed) {
           _onRing = left;
           _changed();
+          final time = Stopwatch()..start();
           final file = await voice.downloadOldest(
             directory: directory,
             deleteFromRing: true,
           );
+          _logTransfer(file, time);
           await _keep(file);
           moved++;
-          if (!file.deletedFromRing) {
+          final before = left;
+          left = (await voice.recordings()).count;
+          debugPrint('RING_RECORDINGS left=$left');
+          // A ring does not answer when it is told to delete, so its count
+          // decides. A count that stays can also be a recording made
+          // meanwhile; the same one coming again cannot.
+          final isRepeat = !seen.add(file.id);
+          if (left >= before && (isRepeat || !file.deletedFromRing)) {
             // The next download would bring the same one again.
             _say(
               'The recording is here, but your ring still has it. Try again '
@@ -510,7 +586,6 @@ class RingVoiceController extends ChangeNotifier {
             );
             return;
           }
-          left = (await voice.recordings()).count;
         }
         _onRing = left;
         _say(moved == 0
@@ -527,6 +602,11 @@ class RingVoiceController extends ChangeNotifier {
         ringRecordingId: file.id,
       );
 
+  /// What a transfer brought, without anything of what was said.
+  void _logTransfer(SvaraAudioFile file, Stopwatch time) => debugPrint(
+      'RING_RECORDINGS got id=${file.id} seconds=${file.duration.inSeconds} '
+      'took=${time.elapsed.inSeconds}s deleted=${file.deletedFromRing}');
+
   Future<void> _bring(
     Future<void> Function(RingVoice voice, String directory) work,
   ) async {
@@ -539,8 +619,11 @@ class RingVoiceController extends ChangeNotifier {
     _isMoving = true;
     _changed();
     try {
+      // It clears away unfinished files, so not once one is being written.
+      await _recoverOnce();
       await work(voice, await _notes.folder());
     } on SvaraException catch (error) {
+      debugPrint('RING_RECORDINGS failed code=${error.code} $error');
       if (error.code == 'noRecordingFile') _onRing = 0;
       final message = _transferProblem(error.code);
       if (message != null) _say(message, success: false);

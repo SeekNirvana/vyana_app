@@ -310,3 +310,9 @@ Share log
 Listening. Let go when you are done.
 Move all to phone
 Download the speech model?
+
+# v1.2.1 — recordings made on the ring, the voice note player, long backups
+Your ring is recording.
+Ahead 10 seconds
+Too long to transcribe. Vyana can do up to
+vyana_backup_work

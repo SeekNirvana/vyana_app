@@ -2166,20 +2166,20 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "v3.1.0"
-      resolved-ref: "9250ac16f94643c99f1c71ec9d67705576318383"
+      ref: "v3.2.0"
+      resolved-ref: "8e2368cbb9c69335869c4b7fde1482dee6736819"
       url: "https://github.com/SeekNirvana/vyana_sdk.git"
     source: git
-    version: "3.1.0"
+    version: "3.2.0"
   vyana_svara:
     dependency: transitive
     description:
       path: "packages/vyana_svara"
-      ref: "9250ac16f94643c99f1c71ec9d67705576318383"
-      resolved-ref: "9250ac16f94643c99f1c71ec9d67705576318383"
+      ref: "8e2368cbb9c69335869c4b7fde1482dee6736819"
+      resolved-ref: "8e2368cbb9c69335869c4b7fde1482dee6736819"
       url: "https://github.com/SeekNirvana/vyana_sdk.git"
     source: git
-    version: "3.1.0"
+    version: "3.2.0"
   wallet:
     dependency: transitive
     description:

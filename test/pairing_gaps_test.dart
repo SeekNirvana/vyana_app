@@ -21,6 +21,19 @@ void main() {
     expect(first, greaterThan(detected));
   });
 
+  test('a ring that is also an input device does not restart the app', () {
+    // Android restarts a screen for every change it does not say it handles,
+    // and pairing such a ring is one. Setup was lost with the restart.
+    final manifest =
+        File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    final handled =
+        RegExp('configChanges="([^"]+)"').firstMatch(manifest)!.group(1)!;
+    expect(
+      handled.split('|'),
+      containsAll(['keyboard', 'keyboardHidden', 'navigation']),
+    );
+  });
+
   test('a greyed-out Pair says why and offers Retry, everywhere', () {
     expect(
       RegExp('retrySdkInit').allMatches(you).length,

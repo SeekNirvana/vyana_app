@@ -75,29 +75,53 @@ class VoiceNotesScreen extends ConsumerStatefulWidget {
   ConsumerState<VoiceNotesScreen> createState() => _VoiceNotesScreenState();
 }
 
-class _VoiceNotesScreenState extends ConsumerState<VoiceNotesScreen> {
-  AudioPlayer? _player;
-  final List<StreamSubscription<dynamic>> _subscriptions = [];
-  String? _playing;
+class _VoiceNotesScreenState extends ConsumerState<VoiceNotesScreen>
+    with WidgetsBindingObserver {
+  late final VoiceNotePlayer _player;
 
   /// The note being turned into words, and what is happening to it.
   String? _transcribing;
   String _transcribingLabel = '';
 
+  /// The ring does not say when it starts to record, so it is asked while this
+  /// screen is open.
+  Timer? _asking;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(ref.read(ringVoiceProvider).loadRecordings());
-    });
+    _player = ref.read(voiceNotePlayerProvider)()..addListener(_redraw);
+    WidgetsBinding.instance
+      ..addObserver(this)
+      ..addPostFrameCallback((_) => _askRing());
+    _asking = Timer.periodic(const Duration(seconds: 3), (_) => _askRing());
+  }
+
+  /// iPhone silences Vyana once it is off the screen. Paused, the note says so
+  /// and goes on from there.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        _player.isPlaying) {
+      unawaited(_player.pause());
+    }
+  }
+
+  void _askRing() {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return;
+    unawaited(ref.read(ringVoiceProvider).loadRecordings());
   }
 
   @override
   void dispose() {
-    for (final subscription in _subscriptions) {
-      unawaited(subscription.cancel());
-    }
-    unawaited(_player?.dispose());
+    WidgetsBinding.instance.removeObserver(this);
+    _asking?.cancel();
+    _player
+      ..removeListener(_redraw)
+      ..dispose();
     super.dispose();
   }
 
@@ -111,35 +135,27 @@ class _VoiceNotesScreenState extends ConsumerState<VoiceNotesScreen> {
     );
   }
 
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _togglePlay(VoiceNoteRow note) async {
-    final wasPlaying = _playing == note.id;
     try {
-      await _player?.stop();
-      if (mounted) setState(() => _playing = null);
-      if (wasPlaying) return;
       final file = await ref.read(voiceNotesServiceProvider).fileOf(note);
       if (!file.existsSync()) {
         _tell('The sound of this note is no longer here.', success: false);
         return;
       }
-      await AudioRouteService.instance.preparePlayback();
       if (!mounted) return;
-      final player = _player ??= _newPlayer();
-      setState(() => _playing = note.id);
-      await player.play(DeviceFileSource(file.path));
+      await _player.toggle(
+        id: note.id,
+        path: file.path,
+        length: Duration(milliseconds: note.durationMs),
+      );
     } on Object catch (error) {
       debugPrint('[VoiceNotes] could not play: $error');
-      if (mounted) setState(() => _playing = null);
       _tell('That could not be played.', success: false);
     }
-  }
-
-  AudioPlayer _newPlayer() {
-    final player = AudioPlayer();
-    _subscriptions.add(player.onPlayerComplete.listen((_) {
-      if (mounted) setState(() => _playing = null);
-    }));
-    return player;
   }
 
   Future<void> _transcribe(VoiceNoteRow note) async {
@@ -206,7 +222,7 @@ class _VoiceNotesScreenState extends ConsumerState<VoiceNotesScreen> {
       destructive: true,
     );
     if (confirmed != true || !mounted) return;
-    if (_playing == note.id) await _togglePlay(note);
+    if (_player.noteId == note.id) await _player.stop();
     await ref.read(voiceNotesServiceProvider).delete(note.id);
   }
 
@@ -272,7 +288,7 @@ class _VoiceNotesScreenState extends ConsumerState<VoiceNotesScreen> {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: _VoiceNoteCard(
                       note: note,
-                      playing: _playing == note.id,
+                      player: _player.noteId == note.id ? _player : null,
                       progress:
                           _transcribing == note.id ? _transcribingLabel : null,
                       canTranscribe: _transcribing == null,
@@ -303,8 +319,11 @@ class _RingRecordings extends StatelessWidget {
     final t = context.vyana;
     final count = voice.recordingsOnRing;
     final moving = voice.isMovingRecordings;
-    final line = !voice.canTalk
+    final recording = voice.canReachRecordings && voice.isRingRecording;
+    final line = !voice.canReachRecordings
         ? 'Connect your ring to see its recordings.'
+        : recording
+        ? 'Your ring is recording.'
         : switch (count) {
             null => 'Asking your ring…',
             0 => 'No recordings on your ring.',
@@ -337,7 +356,20 @@ class _RingRecordings extends StatelessWidget {
                 solid: false,
                 onTap: () => unawaited(voice.cancelTransfer()),
               ),
-            ] else if (voice.canTalk && (count ?? 0) > 0) ...[
+            ] else if (recording) ...[
+              const SizedBox(height: 12),
+              Cta(
+                label: 'Stop recording',
+                icon: 'stop',
+                onTap: () => unawaited(voice.stopRingRecording()),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'The ring keeps what it has recorded so far.',
+                style:
+                    VyanaType.caption.copyWith(color: t.textSec, height: 1.4),
+              ),
+            ] else if (voice.canReachRecordings && (count ?? 0) > 0) ...[
               const SizedBox(height: 12),
               Cta(
                 label: count == 1 ? 'Move to phone' : 'Move all to phone',
@@ -357,6 +389,14 @@ class _RingRecordings extends StatelessWidget {
                 style:
                     VyanaType.caption.copyWith(color: t.textSec, height: 1.4),
               ),
+            ] else if (voice.canReachRecordings && count == 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Tap your ring four times to start a recording, and four '
+                'times again to end it.',
+                style:
+                    VyanaType.caption.copyWith(color: t.textSec, height: 1.4),
+              ),
             ],
           ],
         ),
@@ -365,10 +405,15 @@ class _RingRecordings extends StatelessWidget {
   }
 }
 
+/// The longest note Vyana offers to turn into words. The speech model takes it
+/// in one go, without saying how far it is, so a long one looks stuck. A hold
+/// that ran into its own limit of five minutes ends a moment later, and counts.
+const Duration kLongestTranscribed = Duration(minutes: 5);
+
 class _VoiceNoteCard extends StatelessWidget {
   const _VoiceNoteCard({
     required this.note,
-    required this.playing,
+    required this.player,
     required this.progress,
     required this.canTranscribe,
     required this.onPlay,
@@ -378,7 +423,9 @@ class _VoiceNoteCard extends StatelessWidget {
   });
 
   final VoiceNoteRow note;
-  final bool playing;
+
+  /// For the note that plays, or was paused last.
+  final VoiceNotePlayer? player;
   final String? progress;
   final bool canTranscribe;
   final VoidCallback onPlay;
@@ -391,8 +438,9 @@ class _VoiceNoteCard extends StatelessWidget {
     final t = context.vyana;
     final at = note.recordedAt;
     final transcript = note.transcript;
-    final seconds = (note.durationMs / 1000).round();
-    final length = '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    final player = this.player;
+    final playing = player?.isPlaying ?? false;
+    final length = _playTime(Duration(milliseconds: note.durationMs));
     return HairlineCard(
       padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
       child: Column(
@@ -402,9 +450,9 @@ class _VoiceNoteCard extends StatelessWidget {
             children: [
               Semantics(
                 button: true,
-                label: playing ? 'Stop' : 'Play',
+                label: playing ? 'Pause' : 'Play',
                 child: IconBtn(
-                  icon: playing ? 'stop' : 'play',
+                  icon: playing ? 'pause' : 'play',
                   active: playing,
                   onTap: onPlay,
                 ),
@@ -441,12 +489,23 @@ class _VoiceNoteCard extends StatelessWidget {
               ),
             ],
           ),
+          if (player != null) _NotePlayerBar(player: player),
           if (transcript != null && transcript.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(2, 10, 6, 2),
               child: SelectableText(
                 transcript,
                 style: VyanaType.bodySm.copyWith(color: t.text, height: 1.5),
+              ),
+            )
+          else if (note.durationMs ~/ 1000 >
+              kLongestTranscribed.inSeconds + 2)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 6, 4),
+              child: Text(
+                'Too long to transcribe. Vyana can do up to '
+                '${kLongestTranscribed.inMinutes} minutes for now.',
+                style: VyanaType.caption.copyWith(color: t.textSec),
               ),
             )
           else
@@ -471,3 +530,104 @@ class _VoiceNoteCard extends StatelessWidget {
     );
   }
 }
+
+String _playTime(Duration time) {
+  final seconds = (time.inMilliseconds / 1000).round();
+  final rest = '${seconds ~/ 60 % 60}'.padLeft(2, '0');
+  return '${seconds >= 3600 ? '${seconds ~/ 3600}:$rest' : seconds ~/ 60}'
+      ':${'${seconds % 60}'.padLeft(2, '0')}';
+}
+
+/// Where the note is, to be dragged like in a song, and ten seconds back or
+/// ahead.
+class _NotePlayerBar extends StatelessWidget {
+  const _NotePlayerBar({required this.player});
+
+  final VoiceNotePlayer player;
+
+  static const _step = Duration(seconds: 10);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.vyana;
+    final length = player.length;
+    final end = math.max(1, length.inMilliseconds).toDouble();
+    final time = VyanaType.caption.copyWith(
+      color: t.textSec,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: ValueListenableBuilder<Duration>(
+        valueListenable: player.position,
+        builder: (context, at, _) => Column(
+          children: [
+            SliderTheme(
+              data: SliderThemeData(
+                trackHeight: 3,
+                activeTrackColor: t.green,
+                inactiveTrackColor: t.border,
+                thumbColor: t.green,
+                overlayColor: t.green.withValues(alpha: 0.14),
+                thumbShape:
+                    const RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape:
+                    const RoundSliderOverlayShape(overlayRadius: 18),
+                trackShape: const RoundedRectSliderTrackShape(),
+              ),
+              child: Slider(
+                padding: const EdgeInsets.fromLTRB(9, 14, 9, 10),
+                value: at.inMilliseconds.toDouble().clamp(0, end),
+                max: end,
+                semanticFormatterCallback: (value) =>
+                    '${_playTime(Duration(milliseconds: value.round()))} of '
+                    '${_playTime(length)}',
+                onChanged: (value) =>
+                    player.drag(Duration(milliseconds: value.round())),
+                onChangeEnd: (value) => unawaited(
+                  player.seek(Duration(milliseconds: value.round())),
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                const SizedBox(width: 6),
+                Expanded(child: Text(_playTime(at), style: time)),
+                IconButton(
+                  tooltip: 'Back 10 seconds',
+                  color: t.textSec,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.replay_10_rounded, size: 24),
+                  onPressed: () => unawaited(player.skip(-_step)),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'Ahead 10 seconds',
+                  color: t.textSec,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.forward_10_rounded, size: 24),
+                  onPressed: () => unawaited(player.skip(_step)),
+                ),
+                Expanded(
+                  child: Text(
+                    _playTime(length),
+                    style: time,
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Makes the player of the voice notes screen.
+final voiceNotePlayerProvider = Provider<VoiceNotePlayer Function()>(
+  (ref) => () => VoiceNotePlayer(
+        prepare: AudioRouteService.instance.preparePlayback,
+      ),
+);

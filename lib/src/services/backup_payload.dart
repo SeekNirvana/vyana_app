@@ -25,7 +25,6 @@ import 'package:path/path.dart' as p;
 import '../data/db.dart';
 import '../data/ring_fields.dart';
 import '../ring/ring_identity.dart';
-import 'backup_file.dart';
 
 /// Bumped when the shape of the payload changes in a way an older app
 /// could not read. Adding a table does not need it — an older app simply
@@ -164,9 +163,7 @@ class BackupRestoreReport {
 /// path, because [resolveMealPhoto] looks them up by name on the way back:
 /// a photo restored onto a different phone lands in that phone's meals
 /// folder and the stored path still finds it.
-///
-/// Readers rather than bytes, so the caller holds one photo at a time.
-Future<Map<String, BackupFileReader>> collectMealPhotos({
+Future<Map<String, File>> collectMealPhotos({
   required VyanaDatabase db,
   required String mealPhotosPath,
 }) async {
@@ -175,7 +172,7 @@ Future<Map<String, BackupFileReader>> collectMealPhotos({
       .customSelect('SELECT photo_path FROM meals WHERE photo_path IS NOT NULL')
       .get();
 
-  final files = <String, BackupFileReader>{};
+  final files = <String, File>{};
   for (final row in rows) {
     final stored = row.data['photo_path'] as String?;
     if (stored == null || stored.trim().isEmpty) continue;
@@ -186,7 +183,7 @@ Future<Map<String, BackupFileReader>> collectMealPhotos({
     final candidates = [File(stored), File(p.join(mealPhotosPath, name))];
     for (final file in candidates) {
       if (file.existsSync()) {
-        files[name] = () => file.readAsBytes();
+        files[name] = file;
         break;
       }
     }
@@ -200,39 +197,48 @@ const String kBackupVoiceNotesFolder = 'voice_notes/';
 
 /// The audio of the voice notes a backup carries. It is nowhere else: the ring
 /// does not keep what was said while its button was held.
-Future<Map<String, BackupFileReader>> collectVoiceNotes({
+Future<Map<String, File>> collectVoiceNotes({
   required VyanaDatabase db,
   required String folder,
 }) async {
-  final files = <String, BackupFileReader>{};
+  final files = <String, File>{};
   for (final note in await db.allVoiceNotes()) {
     final file = File(p.join(folder, note.fileName));
     if (!file.existsSync()) continue;
-    files['$kBackupVoiceNotesFolder${note.fileName}'] =
-        () => file.readAsBytes();
+    files['$kBackupVoiceNotesFolder${note.fileName}'] = file;
   }
   return files;
 }
 
-/// Writes a backup's voice notes into this phone's folder for them.
+/// Puts a backup's voice notes into this phone's folder for them.
 Future<void> restoreVoiceNotes({
-  required Map<String, Uint8List> files,
+  required Map<String, File> files,
   required String folder,
 }) async {
   await Directory(folder).create(recursive: true);
   for (final MapEntry(:key, :value) in files.entries) {
     if (!key.startsWith(kBackupVoiceNotesFolder)) continue;
-    await File(p.join(folder, p.basename(key))).writeAsBytes(value, flush: true);
+    await _moveTo(value, p.join(folder, p.basename(key)));
   }
 }
 
-/// Writes restored photos into this phone's meals folder.
+/// Moved rather than copied, so a long recording is not on the phone twice.
+Future<void> _moveTo(File file, String path) async {
+  try {
+    await file.rename(path);
+  } on FileSystemException {
+    // Not possible from one volume to another.
+    await file.copy(path);
+  }
+}
+
+/// Puts restored photos into this phone's meals folder.
 ///
 /// By name, so the absolute paths in the restored rows do not have to be
 /// rewritten — [resolveMealPhoto] already falls back to the name under the
 /// current folder, which is what makes a backup portable between phones.
 Future<int> restoreMealPhotos({
-  required Map<String, Uint8List> files,
+  required Map<String, File> files,
   required String mealPhotosPath,
 }) async {
   if (files.isEmpty) return 0;
@@ -241,8 +247,7 @@ Future<int> restoreMealPhotos({
   var written = 0;
   for (final entry in files.entries) {
     if (entry.key.startsWith(kBackupVoiceNotesFolder)) continue;
-    final target = File(p.join(mealPhotosPath, p.basename(entry.key)));
-    await target.writeAsBytes(entry.value, flush: true);
+    await _moveTo(entry.value, p.join(mealPhotosPath, p.basename(entry.key)));
     written++;
   }
   return written;

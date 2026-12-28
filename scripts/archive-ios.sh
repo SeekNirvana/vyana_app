@@ -34,6 +34,11 @@ xcodebuild -workspace ios/Runner.xcworkspace -scheme googlePlay \
   || { grep 'error:' "$log" | sort -u; exit 1; }
 
 app="$archive/Products/Applications/Runner.app"
+
+# Transcribe finds this by name while the app runs. See post_install in the
+# Podfile: without it the archive still builds, and fails on the phone.
+xcrun dyld_info -exports "$app/Runner" | grep '_request$' > /dev/null \
+  || { echo "error: the speech model's code is missing from the app" >&2; exit 1; }
 rm -rf "$app/PlugIns" "$archive/dSYMs/VyanaWidget.appex.dSYM"
 cp ios/Runner/Runner.entitlements "$work/app.entitlements"
 $PB -c 'Delete :com.apple.security.application-groups' "$work/app.entitlements"

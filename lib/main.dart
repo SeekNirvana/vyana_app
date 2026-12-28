@@ -5,7 +5,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:audioplayers/audioplayers.dart' show AudioPlayer, DeviceFileSource;
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -46,6 +45,7 @@ import 'package:path_provider/path_provider.dart';
 import 'src/services/export_delivery.dart';
 import 'src/services/file_exchange_service.dart';
 import 'src/services/hold_recorder.dart';
+import 'src/services/voice_note_player.dart';
 import 'src/services/voice_notes_service.dart';
 import 'src/state/solana_mobile_wallet_service.dart';
 import 'src/state/wallet_platform.dart';
