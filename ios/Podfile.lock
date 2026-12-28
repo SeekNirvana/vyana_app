@@ -65,10 +65,10 @@ PODS:
     - FlutterMacOS
   - url_launcher_ios (0.0.1):
     - Flutter
-  - vyana_sdk (3.1.0):
+  - vyana_sdk (3.2.0):
     - Flutter
     - iOSDFULibrary (~> 4.13.0)
-  - vyana_svara (3.1.0):
+  - vyana_svara (3.2.0):
     - Flutter
   - webview_flutter_wkwebview (0.0.1):
     - Flutter
@@ -206,12 +206,12 @@ SPEC CHECKSUMS:
   sherpa_onnx_ios: 1a5a4c69a2cc3abdf3dcc837f996953b53305909
   sqflite_darwin: 5a7236e3b501866c1c9befc6771dfd73ffb8702d
   url_launcher_ios: bb13df5870e8c4234ca12609d04010a21be43dfa
-  vyana_sdk: 9450127110b5b88078944809d47e1b00198ded22
-  vyana_svara: 05e9498abb246358d206e93ab881aaf7d9f72163
+  vyana_sdk: fa71317f94044a0a42202113dfb41f1febbef937
+  vyana_svara: 9b47e5137b82a09b5b1940b41fc78529e3bee388
   webview_flutter_wkwebview: 29eb20d43355b48fe7d07113835b9128f84e3af4
   whisper_ggml_plus: bc246e13d703b406453fe5fac6ceda7ae2217092
   ZIPFoundation: b1f0de4eed33e74a676f76e12559ab6b75990197
 
-PODFILE CHECKSUM: 4928dcb5db483487a2d2c6215ecca09fff9f9bef
+PODFILE CHECKSUM: 65dfb908a13f1e68f3e88a2b6f4bc5b37a8ee6fe
 
 COCOAPODS: 1.16.2

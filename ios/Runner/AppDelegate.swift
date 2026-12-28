@@ -213,11 +213,14 @@ final class BackupFolderBridge: NSObject, UIDocumentPickerDelegate {
       return (try? fm.contentsOfDirectory(atPath: url.path)) ?? []
     case "write":
       guard let name = args?["name"] as? String,
-            let data = args?["bytes"] as? FlutterStandardTypedData else {
-        return FlutterError(code: "bad_args", message: "No name or bytes", details: nil)
+            let path = args?["path"] as? String else {
+        return FlutterError(code: "bad_args", message: "No name or file", details: nil)
       }
       do {
-        try data.data.write(to: url.appendingPathComponent(name), options: .atomic)
+        // Mapped, not read: a backup with recordings in it can be hundreds of
+        // megabytes.
+        let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped)
+        try data.write(to: url.appendingPathComponent(name), options: .atomic)
         return true
       } catch {
         return FlutterError(code: "io", message: error.localizedDescription, details: nil)

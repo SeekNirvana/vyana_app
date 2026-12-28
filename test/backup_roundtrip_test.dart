@@ -63,14 +63,12 @@ void main() {
     expect(collected.keys, ['meal_1.jpg']);
 
     final file = File(p.join(temp.path, 'vyana-backup-2026-11-15.vyana'));
-    await file.writeAsBytes(
-      await writeBackup(
-        payload: payload,
-        files: collected,
-        passphrase: 'a passphrase worth keeping',
-        appVersion: '1.1.6',
-      ),
-      flush: true,
+    await writeBackup(
+      to: file,
+      payload: payload,
+      files: collected,
+      passphrase: 'a passphrase worth keeping',
+      appVersion: '1.1.6',
     );
     expect(file.lengthSync(), greaterThan(4096));
 
@@ -82,8 +80,9 @@ void main() {
 
     // Restore, from the bytes on disk.
     final contents = await openBackup(
-      bytes: await file.readAsBytes(),
+      file: file,
       passphrase: 'a passphrase worth keeping',
+      into: Directory(p.join(temp.path, 'unpacked')),
     );
     final report =
         await restoreBackupPayload(db: db, payload: contents.payload);
@@ -121,19 +120,21 @@ void main() {
       body: 'Nothing should remove this.',
     );
     final file = File(p.join(temp.path, 'b.vyana'));
-    await file.writeAsBytes(
-      await writeBackup(
-        payload: await buildBackupPayload(db: db, settings: const {}),
-        passphrase: 'right',
-        appVersion: '1.1.6',
-      ),
-      flush: true,
+    await writeBackup(
+      to: file,
+      payload: await buildBackupPayload(db: db, settings: const {}),
+      passphrase: 'right',
+      appVersion: '1.1.6',
     );
 
     // A restore that cannot even be opened must not have touched anything
     // on the way to finding that out.
     await expectLater(
-      openBackup(bytes: await file.readAsBytes(), passphrase: 'wrong'),
+      openBackup(
+        file: file,
+        passphrase: 'wrong',
+        into: Directory(p.join(temp.path, 'unpacked')),
+      ),
       throwsA(isA<BackupException>()
           .having((e) => e.failure, 'failure', BackupFailure.wrongPassphrase)),
     );

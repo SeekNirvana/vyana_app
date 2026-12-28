@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vyana/src/services/backup_file.dart';
@@ -29,10 +31,58 @@ void main() {
     'ringHistory': {'days': 240},
   };
 
+  late Directory temp;
+  var made = 0;
+
+  // A backup goes through the disk; these cases want to look at its bytes.
+  Future<Uint8List> writeBytes({
+    required Map<String, Object?> payload,
+    required String passphrase,
+    required String appVersion,
+    Map<String, List<int>> files = const {},
+    DateTime? createdAt,
+    Random? random,
+  }) async {
+    final folder = Directory('${temp.path}/${made++}')..createSync();
+    final to = File('${folder.path}/backup');
+    await writeBackup(
+      to: to,
+      payload: payload,
+      passphrase: passphrase,
+      appVersion: appVersion,
+      files: {
+        for (final MapEntry(:key, :value) in files.entries)
+          key: File('${folder.path}/${key.split('/').last}')
+            ..writeAsBytesSync(value),
+      },
+      createdAt: createdAt,
+      random: random,
+    );
+    return to.readAsBytes();
+  }
+
+  Future<({Map<String, Object?> payload, Map<String, Uint8List> files})>
+      openBytes({required List<int> bytes, required String passphrase}) async {
+    final folder = Directory('${temp.path}/${made++}')..createSync();
+    final contents = await openBackup(
+      file: File('${folder.path}/backup')..writeAsBytesSync(bytes),
+      passphrase: passphrase,
+      into: Directory('${folder.path}/files'),
+    );
+    return (
+      payload: contents.payload,
+      files: {
+        for (final MapEntry(:key, :value) in contents.files.entries)
+          key: value.readAsBytesSync(),
+      },
+    );
+  }
+
   late List<int> file;
 
   setUpAll(() async {
-    file = await writeBackup(
+    temp = await Directory.systemTemp.createTemp('vyana_backup');
+    file = await writeBytes(
       payload: payload,
       passphrase: passphrase,
       appVersion: '1.1.6',
@@ -40,9 +90,11 @@ void main() {
     );
   });
 
+  tearDownAll(() => temp.delete(recursive: true));
+
   group('a backup goes out and comes back whole', () {
     test('what goes in is what comes out', () async {
-      final restored = await openBackup(bytes: file, passphrase: passphrase);
+      final restored = await openBytes(bytes: file, passphrase: passphrase);
       final payload = restored.payload;
       expect(payload['payloadVersion'], 1);
       expect((payload['profile'] as Map)['firstName'], 'Leena');
@@ -65,7 +117,7 @@ void main() {
     test('two backups of the same data are different files', () async {
       // A fresh salt and nonce each time, so identical content does not
       // produce identical ciphertext.
-      final again = await writeBackup(
+      final again = await writeBytes(
         payload: payload,
         passphrase: passphrase,
         appVersion: '1.1.6',
@@ -100,7 +152,7 @@ void main() {
 
       expect(readBackupHeader(newer).isReadable, isFalse);
       expect(
-        () => openBackup(bytes: newer, passphrase: passphrase),
+        () => openBytes(bytes: newer, passphrase: passphrase),
         throwsA(isA<BackupException>()
             .having((e) => e.failure, 'failure', BackupFailure.tooNew)
             .having((e) => e.message, 'message', contains('Update Vyana'))),
@@ -111,7 +163,7 @@ void main() {
   group('failures are told apart', () {
     test('the wrong passphrase says so, and says it is unrecoverable', () {
       expect(
-        () => openBackup(bytes: file, passphrase: 'not the one'),
+        () => openBytes(bytes: file, passphrase: 'not the one'),
         throwsA(isA<BackupException>()
             .having((e) => e.failure, 'failure', BackupFailure.wrongPassphrase)
             .having((e) => e.message, 'message', contains('no way to recover'))),
@@ -121,7 +173,7 @@ void main() {
     test('some other file is not blamed on the passphrase', () {
       final notOurs = utf8.encode('{"hello":"world"}\nsome body');
       expect(
-        () => openBackup(bytes: notOurs, passphrase: passphrase),
+        () => openBytes(bytes: notOurs, passphrase: passphrase),
         throwsA(isA<BackupException>()
             .having((e) => e.failure, 'failure', BackupFailure.notABackup)),
       );
@@ -137,7 +189,7 @@ void main() {
       // decrypting to plausible nonsense and overwriting a history with it.
       final cut = file.sublist(0, file.length - 40);
       await expectLater(
-        openBackup(bytes: cut, passphrase: passphrase),
+        openBytes(bytes: cut, passphrase: passphrase),
         throwsA(isA<BackupException>()),
       );
     });
@@ -148,14 +200,14 @@ void main() {
       final at = tampered.length - 20;
       tampered[at] = tampered[at] == 0x41 ? 0x42 : 0x41;
       await expectLater(
-        openBackup(bytes: tampered, passphrase: passphrase),
+        openBytes(bytes: tampered, passphrase: passphrase),
         throwsA(isA<BackupException>()),
       );
     });
 
     test('a backup with no passphrase is refused outright', () {
       expect(
-        () => writeBackup(
+        () => writeBytes(
           payload: payload,
           passphrase: '',
           appVersion: '1.1.6',
@@ -187,13 +239,13 @@ void main() {
 
     test('a deterministic source still gives a usable file', () async {
       // Guards the generation code itself, independent of Random.secure.
-      final seeded = await writeBackup(
+      final seeded = await writeBytes(
         payload: const {'x': 1},
         passphrase: 'pass',
         appVersion: '1.1.6',
         random: Random(7),
       );
-      final back = await openBackup(bytes: seeded, passphrase: 'pass');
+      final back = await openBytes(bytes: seeded, passphrase: 'pass');
       expect(back.payload['x'], 1);
     });
   });
@@ -205,19 +257,19 @@ void main() {
     final photoA = List<int>.filled(2048, 7);
     final photoB = List<int>.filled(1024, 9);
 
-    Future<List<int>> withPhotos() => writeBackup(
+    Future<List<int>> withPhotos() => writeBytes(
           payload: const {'payloadVersion': 1},
           passphrase: passphrase,
           appVersion: '1.1.6',
           files: {
-            'meal_1.jpg': () async => photoA,
-            'meal_2.jpg': () async => photoB,
+            'meal_1.jpg': photoA,
+            'meal_2.jpg': photoB,
           },
         );
 
     test('they come back byte for byte', () async {
       final restored =
-          await openBackup(bytes: await withPhotos(), passphrase: passphrase);
+          await openBytes(bytes: await withPhotos(), passphrase: passphrase);
       expect(restored.files.keys, ['meal_1.jpg', 'meal_2.jpg']);
       expect(restored.files['meal_1.jpg'], photoA);
       expect(restored.files['meal_2.jpg'], photoB);
@@ -236,13 +288,13 @@ void main() {
     test('each photo gets its own nonce', () async {
       // Reusing a nonce with the same key is how AES-GCM is broken, so two
       // identical photos must still encrypt differently.
-      final same = await writeBackup(
+      final same = await writeBytes(
         payload: const {'payloadVersion': 1},
         passphrase: passphrase,
         appVersion: '1.1.6',
         files: {
-          'a.jpg': () async => photoA,
-          'b.jpg': () async => photoA,
+          'a.jpg': photoA,
+          'b.jpg': photoA,
         },
       );
       final text = utf8.decode(same);
@@ -256,16 +308,78 @@ void main() {
       final bytes = await withPhotos();
       final cut = utf8.decode(bytes).split('\n')..removeLast();
       await expectLater(
-        openBackup(bytes: utf8.encode(cut.join('\n')), passphrase: passphrase),
+        openBytes(bytes: utf8.encode(cut.join('\n')), passphrase: passphrase),
         throwsA(isA<BackupException>()
             .having((e) => e.failure, 'failure', BackupFailure.damaged)),
       );
     });
 
     test('a backup with no photos still works', () async {
-      final restored = await openBackup(bytes: file, passphrase: passphrase);
+      final restored = await openBytes(bytes: file, passphrase: passphrase);
       expect(restored.files, isEmpty);
       expect(readBackupHeader(file).attachments, 0);
+    });
+  });
+
+  group('a long recording is a large file', () {
+    // Longer than the pieces a file is read and written in, and not a
+    // multiple of them.
+    final sound = Uint8List(1400001);
+    for (var i = 0; i < sound.length; i++) {
+      sound[i] = (i * 31 + i ~/ 977) & 0xff;
+    }
+
+    test('it comes back byte for byte, between smaller ones', () async {
+      final bytes = await writeBytes(
+        payload: const {'payloadVersion': 1},
+        passphrase: passphrase,
+        appVersion: '1.2.1',
+        files: {
+          'meal_1.jpg': [1, 2, 3],
+          'voice_notes/a.wav': sound,
+          'voice_notes/b.wav': sound.sublist(0, 700),
+        },
+      );
+      final restored = await openBytes(bytes: bytes, passphrase: passphrase);
+      expect(restored.files['meal_1.jpg'], [1, 2, 3]);
+      expect(restored.files['voice_notes/a.wav'], sound);
+      expect(restored.files['voice_notes/b.wav'], sound.sublist(0, 700));
+    });
+
+    test('a file made by v1.2.0 opens', () async {
+      final old = File('test/fixtures/backup_v1_2_0.vyana').readAsBytesSync();
+      final restored = await openBytes(bytes: old, passphrase: 'fixture');
+      expect(restored.payload['note'], 'made by 1.2.0');
+      expect(restored.files['meal_1.jpg'], [1, 2, 3, 4]);
+      expect(restored.files['voice_notes/a.wav'], List.generate(5000, (i) => i & 0xff));
+    });
+
+    test('a file that is not ours is not read to its end for a header',
+        () async {
+      await expectLater(
+        openBytes(bytes: sound.map((b) => b == 10 ? 11 : b).toList(),
+            passphrase: passphrase),
+        throwsA(isA<BackupException>()
+            .having((e) => e.failure, 'failure', BackupFailure.notABackup)),
+      );
+    });
+
+    test('nothing in it decides where a file is unpacked', () async {
+      final folder = Directory('${temp.path}/${made++}')..createSync();
+      final to = File('${folder.path}/backup');
+      await writeBackup(
+        to: to,
+        payload: const {},
+        passphrase: passphrase,
+        appVersion: '1.2.1',
+        files: {
+          '../../outside.jpg': File('${folder.path}/x')..writeAsBytesSync([9]),
+        },
+      );
+      final into = Directory('${folder.path}/files');
+      final contents =
+          await openBackup(file: to, passphrase: passphrase, into: into);
+      expect(contents.files.values.single.parent.path, into.path);
     });
   });
 }

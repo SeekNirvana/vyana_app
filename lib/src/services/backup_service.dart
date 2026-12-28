@@ -86,6 +86,14 @@ const String kLastBackupKey = 'vyana.backup.last_at';
 /// nags about its own housekeeping teaches people to ignore it.
 const Duration kBackupStaleAfter = Duration(days: 30);
 
+/// Said when a second one is asked for.
+const String kBackupBusy = 'A backup is still being made or restored. Try '
+    'again when it is done.';
+
+class BackupBusyException implements Exception {
+  const BackupBusyException();
+}
+
 /// What happened when a backup was asked for.
 enum BackupOutcome { saved, dismissed, failed }
 
@@ -135,8 +143,10 @@ class BackupService {
         message: 'A backup needs a passphrase.',
       );
     }
-
-    File? temporary;
+    if (_working.value) {
+      return const BackupAttempt(BackupOutcome.failed, message: kBackupBusy);
+    }
+    _working.value = true;
     try {
       await VyanaStorageService.instance.ensureReady();
       final when = now ?? DateTime.now();
@@ -145,19 +155,18 @@ class BackupService {
       final payload = await _buildPayload(settings: settings, now: when);
       final files = await _collectFiles();
 
-      final bytes = await writeBackup(
+      // Written somewhere temporary, because the sheet needs a path and
+      // this file is not ours to keep — the person chooses where it lives.
+      final folder = await _freshWorkFolder();
+      final temporary = File(p.join(folder.path, backupFileName(when)));
+      await writeBackup(
+        to: temporary,
         payload: payload,
         files: files,
         passphrase: passphrase,
         appVersion: appVersion,
         createdAt: when,
       );
-
-      // Written somewhere temporary, because the sheet needs a path and
-      // this file is not ours to keep — the person chooses where it lives.
-      final dir = await getTemporaryDirectory();
-      temporary = File(p.join(dir.path, backupFileName(when)));
-      await temporary.writeAsBytes(bytes, flush: true);
 
       final result = await _files.offerFile(
         file: temporary,
@@ -185,13 +194,8 @@ class BackupService {
       );
     } finally {
       // Never leave a copy of everything lying in a temporary folder.
-      try {
-        if (temporary != null && temporary.existsSync()) {
-          await temporary.delete();
-        }
-      } on Object {
-        // Nothing to do about it, and not worth failing a good backup for.
-      }
+      await _clearWorkFolder();
+      _working.value = false;
     }
   }
 
@@ -211,41 +215,76 @@ class BackupService {
     required String passphrase,
     required Future<bool?> Function() askSameRing,
   }) async {
-    final contents = await openBackup(
-      bytes: await file.readAsBytes(),
-      passphrase: passphrase,
-    );
-
-    final report = await restoreForThisRing(
-      payload: contents.payload,
-      askSameRing: askSameRing,
-    );
-    if (report == null) return null;
-
-    await VyanaStorageService.instance.ensureReady();
-    final photos = await restoreMealPhotos(
-      files: contents.files,
-      mealPhotosPath: VyanaStorageService.instance.mealPhotosPath,
-    );
-
-    final tables = contents.payload['tables'];
-    if (!report.leftOutRingData &&
-        tables is Map &&
-        tables.containsKey('voice_notes')) {
-      final notes = VoiceNotesService(_db);
-      await restoreVoiceNotes(
-        files: contents.files,
-        folder: await notes.folder(),
+    if (_working.value) throw const BackupBusyException();
+    _working.value = true;
+    // Unpacked beside the vault, not into it, and gone again whatever
+    // happens: what is in there is no longer encrypted.
+    try {
+      final contents = await openBackup(
+        file: file,
+        passphrase: passphrase,
+        into: await _freshWorkFolder(),
       );
-      await notes.removeUnknownFiles();
-    }
 
-    await _restoreSettings(contents.payload['settings']);
-    return report.withPhotos(photos);
+      final report = await restoreForThisRing(
+        payload: contents.payload,
+        askSameRing: askSameRing,
+      );
+      if (report == null) return null;
+
+      await VyanaStorageService.instance.ensureReady();
+      final photos = await restoreMealPhotos(
+        files: contents.files,
+        mealPhotosPath: VyanaStorageService.instance.mealPhotosPath,
+      );
+
+      final tables = contents.payload['tables'];
+      if (!report.leftOutRingData &&
+          tables is Map &&
+          tables.containsKey('voice_notes')) {
+        final notes = VoiceNotesService(_db);
+        await restoreVoiceNotes(
+          files: contents.files,
+          folder: await notes.folder(),
+        );
+        await notes.removeUnknownFiles();
+      }
+
+      await _restoreSettings(contents.payload['settings']);
+      return report.withPhotos(photos);
+    } finally {
+      await _clearWorkFolder();
+      _working.value = false;
+    }
+  }
+
+  final ValueNotifier<bool> _working = ValueNotifier(false);
+
+  /// Whether a backup or a restore is under way. They can take a while with
+  /// recordings in them, and there is one at a time: they share a folder, and
+  /// a restore replaces what a backup reads.
+  ValueListenable<bool> get working => _working;
+
+  static Future<Directory> _workFolder() async =>
+      Directory(p.join((await getTemporaryDirectory()).path, 'vyana_backup_work'));
+
+  static Future<Directory> _freshWorkFolder() async {
+    await _clearWorkFolder();
+    return (await _workFolder()).create(recursive: true);
+  }
+
+  static Future<void> _clearWorkFolder() async {
+    try {
+      final folder = await _workFolder();
+      if (folder.existsSync()) await folder.delete(recursive: true);
+    } on Object catch (error) {
+      // Not worth failing a good backup or restore for.
+      debugPrint('[Backup] could not clear the work folder: $error');
+    }
   }
 
   /// Everything a backup carries that is not a row.
-  Future<Map<String, BackupFileReader>> _collectFiles() async => {
+  Future<Map<String, File>> _collectFiles() async => {
         ...await collectMealPhotos(
           db: _db,
           mealPhotosPath: VyanaStorageService.instance.mealPhotosPath,
@@ -379,17 +418,19 @@ class BackupService {
     required String appVersion,
     DateTime? now,
   }) async {
-    // Item 108: launch and the service heartbeat can both ask at once.
-    if (_autoBackupRunning) return false;
-    _autoBackupRunning = true;
+    // Item 108: launch and the service heartbeat can both ask at once. One
+    // that finds a backup or restore under way is asked again later.
+    if (_working.value) return false;
+    _working.value = true;
     try {
       return await _runAutoBackupIfDue(appVersion: appVersion, now: now);
     } finally {
-      _autoBackupRunning = false;
+      // Also what a backup or restore left when the app was closed during it:
+      // this runs at launch, whether or not a backup is due.
+      await _clearWorkFolder();
+      _working.value = false;
     }
   }
-
-  bool _autoBackupRunning = false;
 
   Future<bool> _runAutoBackupIfDue({
     required String appVersion,
@@ -443,7 +484,9 @@ class BackupService {
         now: when,
       );
       final files = await _collectFiles();
-      final bytes = await writeBackup(
+      final temporary = File(p.join((await _freshWorkFolder()).path, 'weekly'));
+      await writeBackup(
+        to: temporary,
         payload: payload,
         files: files,
         passphrase: passphrase,
@@ -454,7 +497,7 @@ class BackupService {
       final existing = await directory.list();
       final name =
           uniqueBackupName(backupFileName(when), existing.toSet());
-      await directory.write(name, bytes);
+      await directory.write(name, temporary);
 
       for (final stale in staleBackups([...existing, name])) {
         try {

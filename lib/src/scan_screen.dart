@@ -331,8 +331,14 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
       _status = 'Connecting to ${deviceLabel(device)}';
     });
 
+    // Connecting includes the first sync. Someone who goes back meanwhile
+    // still has a new ring to set up.
+    final onFirstConnected = widget.onFirstConnected;
     final connected = await widget.onConnect(device);
-    if (!mounted) return;
+    if (!mounted) {
+      if (connected) onFirstConnected?.call();
+      return;
+    }
     setState(() {
       _status = connected
           ? 'Connected to ${deviceLabel(device)}'
@@ -354,8 +360,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
         );
       });
       await _syncConnectedDeviceDetails();
-      if (!mounted) return;
-      widget.onFirstConnected?.call();
+      onFirstConnected?.call();
     }
   }
 

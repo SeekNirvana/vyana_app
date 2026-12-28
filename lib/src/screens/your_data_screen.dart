@@ -399,6 +399,31 @@ Future<BackupAttempt?> runBackupFlow(
   return attempt;
 }
 
+/// "Back up now" as text, for the places that have no screen of their own to
+/// show that one is being made.
+class BackUpNowButton extends ConsumerWidget {
+  const BackUpNowButton({super.key, required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = context.vyana;
+    return ValueListenableBuilder(
+      valueListenable: ref.watch(backupServiceProvider).working,
+      builder: (context, working, _) => TextButton(
+        onPressed: working ? null : onPressed,
+        child: Text(
+          working ? 'One moment…' : 'Back up now',
+          style: VyanaType.label.copyWith(
+            color: working ? t.textMuted : t.green,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The snack bar for a finished [runBackupFlow], for the places that have
 /// no line of their own to put it on.
 void showBackupOutcome(BuildContext context, BackupAttempt? attempt) {
@@ -515,6 +540,10 @@ Future<bool> runRestoreFlow(BuildContext context, WidgetRef ref) async {
   } on BackupException catch (error) {
     if (!context.mounted) return false;
     showVyanaSnackBar(context, message: error.message, icon: 'alert');
+    return false;
+  } on BackupBusyException {
+    if (!context.mounted) return false;
+    showVyanaSnackBar(context, message: kBackupBusy, icon: 'info');
     return false;
   } on Object catch (error) {
     if (!context.mounted) return false;

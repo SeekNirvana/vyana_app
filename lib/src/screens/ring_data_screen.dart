@@ -335,13 +335,9 @@ class _RingDataScreenState extends State<RingDataScreen> {
                 const SizedBox(width: 10),
                 VSwitch(
                   on: c.foregroundServiceEnabled,
-                  onTap: c.foregroundServiceAllowed
-                      ? () => unawaited(
-                            c.setForegroundServiceEnabled(
-                              !c.foregroundServiceEnabled,
-                            ),
-                          )
-                      : null,
+                  onTap: () => unawaited(
+                    c.setForegroundServiceEnabled(!c.foregroundServiceEnabled),
+                  ),
                 ),
               ],
             ),

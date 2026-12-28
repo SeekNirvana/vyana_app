@@ -200,7 +200,6 @@ class RingController extends ChangeNotifier {
   static const _ringOnboardingCompletedKey = 'ring_onboarding_completed_v1';
   static const _onboardedRingIdsKey = 'ring_onboarding_done_ids_v1';
   static const _foregroundServiceEnabledKey = 'foreground_service_enabled_v1';
-  static const _foregroundServiceAllowedKey = 'foreground_service_allowed_v1';
 
   /// Bug 21 (3): marks that the pre-v1.1.2 `false` default has been migrated
   /// once, so a `false` the user chooses afterwards is respected.
@@ -221,7 +220,6 @@ class RingController extends ChangeNotifier {
   /// again and it is not asked for again.
   Set<String> _onboardedRingIds = <String>{};
   bool _foregroundServiceEnabled = false;
-  bool _foregroundServiceAllowed = true;
 
   bool _disposed = false;
 
@@ -416,16 +414,16 @@ class RingController extends ChangeNotifier {
   /// held, whether or not it has a mic that can be used.
   bool get canHoldToTalk => ringKind == RingKind.svara && !awaitsFeatures;
 
-  /// Whether the paired ring has a mic: for hold to talk, or for recordings it
-  /// keeps itself. Not every SVARA has one, so none is shown until it says so.
+  /// Whether the paired ring sends what it hears while it is held. Not every
+  /// SVARA does, so none is shown until it says so. One that only keeps
+  /// recordings of its own does not count: its holds use the phone's mic.
   bool get hasMic =>
       ringKind == RingKind.svara &&
       (_reportedMic ?? _pairedRing?.hasMic ?? false);
 
   bool? get _reportedMic {
     if (ringKind != RingKind.svara || _features == null) return null;
-    final can = _repo.capabilities;
-    return can.holdToTalk || can.ringRecordings;
+    return _repo.capabilities.holdToTalk;
   }
 
   /// The ring can take an ECG. There is no `isSupportStart…` key for ECG the
@@ -751,7 +749,6 @@ class RingController extends ChangeNotifier {
 
   bool get foregroundServiceEnabled => _foregroundServiceEnabled;
 
-  bool get foregroundServiceAllowed => _foregroundServiceAllowed;
 
   void _set(VoidCallback fn) {
     fn();
@@ -2345,14 +2342,11 @@ class RingController extends ChangeNotifier {
     }
     final foregroundEnabled =
         prefs.getBool(_foregroundServiceEnabledKey) ?? hasPairedRing;
-    final foregroundAllowed =
-        prefs.getBool(_foregroundServiceAllowedKey) ?? true;
     if (_disposed) return;
     _set(() {
       _ringOnboardingCompleted = onboardingCompleted;
       _onboardedRingIds = onboardedIds;
       _foregroundServiceEnabled = foregroundEnabled;
-      _foregroundServiceAllowed = foregroundAllowed;
     });
   }
 
@@ -2361,8 +2355,6 @@ class RingController extends ChangeNotifier {
     await prefs.setBool(_ringOnboardingCompletedKey, _ringOnboardingCompleted);
     await prefs.setBool(
         _foregroundServiceEnabledKey, _foregroundServiceEnabled);
-    await prefs.setBool(
-        _foregroundServiceAllowedKey, _foregroundServiceAllowed);
   }
 
   Future<void> completeRingOnboarding({
@@ -2370,7 +2362,6 @@ class RingController extends ChangeNotifier {
   }) async {
     _ringOnboardingCompleted = true;
     _foregroundServiceEnabled = enableForegroundService;
-    _foregroundServiceAllowed = enableForegroundService;
     final id = _pairedRing?.identityKey;
     if (id != null) {
       _onboardedRingIds = {..._onboardedRingIds, id};
@@ -2405,10 +2396,11 @@ class RingController extends ChangeNotifier {
   }
 
   Future<void> setForegroundServiceEnabled(bool enabled) async {
-    if (!_foregroundServiceAllowed) return;
     _foregroundServiceEnabled = enabled;
     await _persistRingOnboarding();
     _set(() {});
+    // Someone who turned it off during setup has not been asked yet.
+    if (enabled) await RingForegroundService.ensureNotificationPermission();
     _syncForegroundService();
   }
 

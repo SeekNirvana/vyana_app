@@ -17,7 +17,7 @@ on yourself (see [Privacy](#privacy)). Built by
 | Sleep, steps, calories, distance | Yes | Only what the ring supports |
 | ECG | Yes | No |
 | Hold the ring to talk | No | Yes, with the ring's mic, or the phone's if the ring has none to use |
-| Recordings on the ring | No | Only if the ring has a mic to use |
+| Recordings on the ring | No | Yes, if the ring makes them |
 | Heart rate during a practice | Continuous | Repeated readings, shown with their age when older than 10 seconds, if the ring reports heart rate |
 | Find my ring | Yes | No |
 | Ring name | Saved on the ring | Saved in the app |
@@ -28,8 +28,12 @@ keep Vyana open on the screen and the phone near you. If Nova and the speech mod
 into words on the phone and Nova answers. If not, or if she cannot finish, it
 is kept as a voice note in the Journal, to play, share or transcribe.
 Vyana downloads the speech model (about 75 MB) by itself; if it is not there
-yet, Transcribe offers it. Recordings the ring made by itself can be moved to
-the phone from the same screen.
+yet, Transcribe offers it, for notes of up to five minutes.
+
+**Some SVARA rings also record by themselves**, up to 30 minutes at a time, with
+the phone away. Tap the ring four times to start and four times to end. Voice
+notes then shows how many it holds, and copies or moves them to the phone when
+you ask.
 
 **A SVARA says what it can do, and Vyana shows only that.** Rings differ. One
 that measures heart rate and blood oxygen, but not sleep or HRV, gets those two

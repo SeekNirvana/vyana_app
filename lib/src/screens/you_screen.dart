@@ -44,7 +44,7 @@ Future<void> openScanner(BuildContext context, RingController c) {
         // ring you already set up goes straight back to You; a ring this
         // phone has not seen gets its own setup.
         onFirstConnected: () {
-          if (!c.currentRingNeedsOnboarding) return;
+          if (!navigator.mounted || !c.currentRingNeedsOnboarding) return;
           unawaited(openRingOnboarding(navigator.context, c));
         },
       ),
@@ -738,15 +738,11 @@ class YouScreen extends ConsumerWidget {
                       style: VyanaType.caption.copyWith(color: t.textMuted),
                     ),
                   ),
-                  TextButton(
+                  BackUpNowButton(
                     onPressed: () async {
                       final attempt = await runBackupFlow(context, ref);
                       if (context.mounted) showBackupOutcome(context, attempt);
                     },
-                    child: Text(
-                      'Back up now',
-                      style: VyanaType.label.copyWith(color: t.green),
-                    ),
                   ),
                 ],
               ),

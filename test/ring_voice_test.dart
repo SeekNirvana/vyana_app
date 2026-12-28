@@ -26,6 +26,12 @@ class _FakeVoice implements RingVoice {
   /// Recordings on the ring, oldest first.
   List<String> onRing = [];
   bool confirmsDelete = true;
+
+  /// Deletes when asked, and says nothing about it.
+  bool deletesSilently = false;
+
+  /// Said to be deleted, and still there.
+  bool losesDeletes = false;
   Object? armError;
 
   void emit(SvaraVoiceEvent event) => _events.add(event);
@@ -52,20 +58,38 @@ class _FakeVoice implements RingVoice {
   @override
   Future<void> handled(SvaraVoiceDestination destination) async =>
       log.add('handled');
+  bool isRecording = false;
+  int asked = 0;
+
   @override
-  Future<SvaraRecordings> recordings() async =>
-      SvaraRecordings(count: onRing.length, isRecording: false);
+  Future<SvaraRecordings> recordings() async {
+    asked++;
+    return SvaraRecordings(count: onRing.length, isRecording: isRecording);
+  }
+
+  @override
+  Future<bool> stopRecording() async {
+    log.add('stop');
+    final was = isRecording;
+    if (was) onRing = [...onRing, 'stopped'];
+    isRecording = false;
+    return was;
+  }
+
   @override
   Future<SvaraAudioFile> downloadOldest({
     required String directory,
     bool deleteFromRing = false,
   }) async {
+    log.add(deleteFromRing ? 'move' : 'copy');
     if (onRing.isEmpty) throw const SvaraException('noRecordingFile', '');
     final id = onRing.first;
     final file = File(p.join(directory, 'svara-ring-$id.wav'));
     await file.writeAsBytes(Uint8List(44 + 32000));
     final deleted = deleteFromRing && confirmsDelete;
-    if (deleted) onRing = onRing.sublist(1);
+    if (!losesDeletes && (deleted || (deleteFromRing && deletesSilently))) {
+      onRing = onRing.sublist(1);
+    }
     return SvaraAudioFile(
       path: file.path,
       duration: const Duration(seconds: 1),
@@ -110,8 +134,11 @@ class _FakeMic implements HoldRecorder {
 }
 
 class _FakeRing extends RingRepository {
-  _FakeRing({this.hasMic = true});
+  _FakeRing({this.hasMic = true, this.keepsRecordings = false});
   final bool hasMic;
+
+  /// Without a mic for holds.
+  final bool keepsRecordings;
   final fakeVoice = _FakeVoice();
   bool connected = true;
   late void Function(dynamic event) emit;
@@ -120,7 +147,9 @@ class _FakeRing extends RingRepository {
   RingVoice? get voice => fakeVoice;
   @override
   RingCapabilities get capabilities =>
-      hasMic ? RingCapabilities.svara : const RingCapabilities();
+      hasMic
+          ? RingCapabilities.svara
+          : RingCapabilities(ringRecordings: keepsRecordings);
   @override
   RingKind get activeKind => RingKind.svara;
   @override
@@ -197,7 +226,11 @@ void main() {
     late _FakeMic mic;
     var onScreen = true;
 
-    Future<void> start({bool nova = false, bool ringMic = true}) async {
+    Future<void> start({
+      bool nova = false,
+      bool ringMic = true,
+      bool keepsRecordings = false,
+    }) async {
       mic = _FakeMic();
       onScreen = true;
       novaReady = nova;
@@ -206,7 +239,7 @@ void main() {
         const {'macAddress': '08:00:00:00:01:5C'},
         kind: RingKind.svara,
       ));
-      ring = _FakeRing(hasMic: ringMic);
+      ring = _FakeRing(hasMic: ringMic, keepsRecordings: keepsRecordings);
       controller = RingController(repository: ring);
       addTearDown(controller.dispose);
       await controller.initialize();
@@ -550,6 +583,108 @@ void main() {
       expect(ring.fakeVoice.onRing, ['a', 'b']);
     });
 
+    test('a ring that deletes without answering is believed by its count',
+        () async {
+      await start();
+      ring.fakeVoice
+        ..onRing = ['a', 'b']
+        ..confirmsDelete = false
+        ..deletesSilently = true;
+      await voice.moveAll();
+      expect(await db.allVoiceNotes(), hasLength(2));
+      expect(voice.recordingsOnRing, 0);
+      await settle();
+      expect(said.last, '2 recordings moved.');
+    });
+
+    test('a delete that never reached the ring does not repeat forever',
+        () async {
+      await start();
+      ring.fakeVoice
+        ..onRing = ['a', 'b']
+        ..losesDeletes = true;
+      await voice.moveAll();
+      expect(await db.allVoiceNotes(), hasLength(1));
+      expect(ring.fakeVoice.log.where((l) => l == 'move'), hasLength(2));
+      await settle();
+      expect(said.last, contains('your ring still has it'));
+    });
+
+    test('a ring that only keeps recordings still uses the phone\'s mic',
+        () async {
+      await start(ringMic: false, keepsRecordings: true);
+      expect(voice.keepsRecordings, isTrue);
+      expect(voice.canReachRecordings, isTrue);
+      expect(voice.hasMic, isFalse);
+      expect(controller.hasMic, isFalse);
+      expect(voice.usesPhoneMic, isTrue);
+      ring.fakeVoice.emit(
+          const SvaraVoiceEvent(SvaraVoicePhase.pressed, sessionId: ''));
+      await until(() => mic.recording != null);
+      // Not asked while the ring is held.
+      final asked = ring.fakeVoice.asked;
+      await voice.loadRecordings();
+      expect(ring.fakeVoice.asked, asked);
+      ring.fakeVoice.emit(
+          const SvaraVoiceEvent(SvaraVoicePhase.released, sessionId: ''));
+      await until(
+          () => said.isNotEmpty && said.last.contains('Voice note saved'));
+      expect((await db.allVoiceNotes()).single.source, kVoiceNoteHold);
+    });
+
+    test('nothing leaves the ring by itself', () async {
+      await start(ringMic: false, keepsRecordings: true);
+      ring.fakeVoice.onRing = ['a', 'b'];
+      await voice.loadRecordings();
+      expect(voice.recordingsOnRing, 2);
+      await controller.syncDeviceData();
+      ring.connected = false;
+      await controller.reconnectSavedRing(force: true);
+      ring.connected = true;
+      await controller.reconnectSavedRing(force: true);
+      await settle();
+      voice.refresh();
+      await voice.loadRecordings();
+      expect(ring.fakeVoice.log, isEmpty);
+      expect(ring.fakeVoice.onRing, ['a', 'b']);
+      expect(await db.allVoiceNotes(), isEmpty);
+    });
+
+    test('a recording under way can be stopped, and stays on the ring',
+        () async {
+      await start(ringMic: false, keepsRecordings: true);
+      ring.fakeVoice.isRecording = true;
+      await voice.loadRecordings();
+      expect(voice.isRingRecording, isTrue);
+      await voice.stopRingRecording();
+      expect(voice.isRingRecording, isFalse);
+      expect(voice.recordingsOnRing, 1);
+      expect(said.last, contains('on your ring'));
+      await voice.stopRingRecording();
+      expect(said.last, 'Your ring was not recording.');
+      expect(ring.fakeVoice.log, ['stop', 'stop']);
+    });
+
+    test('a ring out of reach is not shown as recording', () async {
+      await start(ringMic: false, keepsRecordings: true);
+      ring.fakeVoice.isRecording = true;
+      await voice.loadRecordings();
+      expect(voice.isRingRecording, isTrue);
+      var redrawn = 0;
+      voice.addListener(() => redrawn++);
+
+      ring.connected = false;
+      ring.emit({NativeEventType.bluetoothStateChange: BluetoothState.off});
+      expect(controller.isConnected, isFalse);
+      voice.refresh();
+      expect(voice.canReachRecordings, isFalse);
+      expect(voice.isRingRecording, isFalse);
+      expect(redrawn, greaterThan(0));
+      await voice.stopRingRecording();
+      expect(said.last, 'Connect your ring first.');
+      expect(ring.fakeVoice.log, isEmpty);
+    });
+
     test('copying leaves the recording on the ring', () async {
       await start();
       ring.fakeVoice.onRing = ['a'];
@@ -581,11 +716,12 @@ void main() {
       );
       await notes.setTranscript(added.note, 'Remember the seeds');
       final payload = await buildBackupPayload(db: db, settings: const {});
-      final readers =
+      final collected =
           await collectVoiceNotes(db: db, folder: await notes.folder());
+      final unpacked = Directory(p.join(temp.path, 'unpacked'))..createSync();
       final files = {
-        for (final MapEntry(:key, :value) in readers.entries)
-          key: Uint8List.fromList(await value()),
+        for (final MapEntry(:key, :value) in collected.entries)
+          key: await value.copy(p.join(unpacked.path, '0')),
       };
       expect(files.keys, ['voice_notes/svara-hold-1.wav']);
 
